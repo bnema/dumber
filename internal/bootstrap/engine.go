@@ -107,7 +107,6 @@ func BuildEngine(input EngineInput) (port.Engine, error) {
 			},
 			EnableAudioHandler: cfg.Engine.CEF.EnableAudioHandler,
 			TraceHandlers:      cfg.Engine.CEF.TraceHandlers,
-			ApplicationScale:   cfg.DefaultUIScale,
 		}
 		deps := cef.EngineDependencies{
 			RegisterHandlers:           handlers.RegisterAll,

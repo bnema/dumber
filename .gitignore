@@ -96,6 +96,7 @@ scripts/*
 !scripts/test_measure_cef_startup.py
 !scripts/generate_build_manifest.py
 !scripts/test_systemview_startup.py
+!scripts/test_cef_native_scale.py
 specs/
 templates/
 .serena/

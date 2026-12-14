@@ -112,8 +112,7 @@ func (f *WebViewFactory) Create(ctx context.Context) (port.WebView, error) {
 
 func (f *WebViewFactory) newWebView(ctx context.Context) (*WebView, error) {
 	id := port.WebViewID(f.nextID.Add(1))
-	applicationScale := f.engine.currentApplicationScale()
-	viewBridge := NewCef2gtkAdapter(f.engine.renderStackPlan, applicationScale)
+	viewBridge := NewCef2gtkAdapter(f.engine.renderStackPlan)
 	if viewBridge == nil {
 		return nil, fmt.Errorf("create cef2gtk view")
 	}
@@ -134,7 +133,7 @@ func (f *WebViewFactory) newWebView(ctx context.Context) (*WebView, error) {
 	}
 	result := wv.runOnGTKSyncLabel("cef.new_webview.init_widgets", func() {
 		nativeWidget := viewBridge.Widget()
-		popupSurface := newPopupBridgeSurface(ctx, nativeWidget, f.engine.renderStackPlan, applicationScale)
+		popupSurface := newPopupBridgeSurface(ctx, nativeWidget, f.engine.renderStackPlan)
 		wv.nativeWidget = nativeWidget
 		if popupSurface != nil {
 			wv.popupSurface = popupSurface

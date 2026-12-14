@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -78,7 +77,6 @@ func NewEngine(
 		runtimeCEFDir:          settings.CEFDir,
 		stateRoot:              stateRoot,
 		renderStackPlan:        renderStackPlan,
-		applicationScale:       normalizedApplicationScale(cfg.ApplicationScale),
 		registerHandlers:       deps.RegisterHandlers,
 		registerAccentHandlers: deps.RegisterAccentHandlers,
 		currentConfigPayload:   deps.CurrentConfigPayload,
@@ -101,7 +99,6 @@ func NewEngine(
 		Str("gsk_renderer", renderStackPlan.GSKRenderer).
 		Bool("trace_handlers", cfg.TraceHandlers).
 		Bool("enable_audio_handler", cfg.EnableAudioHandler).
-		Float64("application_scale", eng.currentApplicationScale()).
 		Msg("cef: configured engine")
 
 	if err := initializeCEF(eng, settings, logger); err != nil {
@@ -124,13 +121,6 @@ func NewEngine(
 		deps.CurrentConfigPayload,
 		deps.DefaultConfigPayload,
 	)
-}
-
-func normalizedApplicationScale(scale float64) float64 {
-	if math.IsNaN(scale) || math.IsInf(scale, 0) || scale <= 0 {
-		return 1
-	}
-	return scale
 }
 
 func normalizedWindowlessFrameRate(frameRate int32) int32 {
