@@ -34,8 +34,10 @@ type Cef2gtkAdapter struct {
 
 // NewCef2gtkAdapter creates an accelerated CEF view and wraps it in a thin
 // Dumber adapter.
-func NewCef2gtkAdapter(renderStackPlan cef2gtk.RenderStackPlan, applicationScale float64) *Cef2gtkAdapter {
-	v := cef2gtk.NewViewWithOptions(cef2gtk.ViewOptions{RenderStackPlan: renderStackPlan, ScaleMultiplier: applicationScale})
+func NewCef2gtkAdapter(renderStackPlan cef2gtk.RenderStackPlan) *Cef2gtkAdapter {
+	// Use the GTK surface scale alone. Multiplying by UI scale would resize the
+	// backing texture without changing the widget's physical dimensions.
+	v := cef2gtk.NewViewWithOptions(cef2gtk.ViewOptions{RenderStackPlan: renderStackPlan})
 	if v == nil {
 		return nil
 	}

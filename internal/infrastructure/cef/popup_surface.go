@@ -31,7 +31,6 @@ func newPopupBridgeSurface(
 	ctx context.Context,
 	mainWidget *gtk.Widget,
 	plan cef2gtk.RenderStackPlan,
-	applicationScale float64,
 ) *popupBridgeSurface {
 	mainContext := glib.MainContextDefault()
 	if mainContext == nil || !mainContext.IsOwner() {
@@ -41,7 +40,7 @@ func newPopupBridgeSurface(
 	if mainWidget == nil {
 		return nil
 	}
-	bridge := NewCef2gtkAdapter(plan, applicationScale)
+	bridge := NewCef2gtkAdapter(plan)
 	if bridge == nil {
 		return nil
 	}

@@ -25,7 +25,6 @@ type RuntimeConfig struct {
 	Input                       RuntimeInputConfig
 	EnableAudioHandler          bool
 	TraceHandlers               bool
-	ApplicationScale            float64
 }
 
 type RuntimeInputConfig struct {
