@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"maps"
-	"strings"
 
 	"bnema.dev/dumber/internal/application/usecase"
 	"bnema.dev/dumber/internal/domain/entity"
@@ -115,10 +114,7 @@ func (a *App) activePaneEjectSource(requestedPaneID entity.PaneID) (*browserWind
 }
 
 func isEjectableWorkspacePane(pane *entity.Pane) bool {
-	if pane == nil {
-		return false
-	}
-	return pane.WindowType == entity.WindowMain && !strings.HasPrefix(pane.URI, "dumb://")
+	return pane != nil && pane.WindowType == entity.WindowMain
 }
 
 func (a *App) EjectActivePaneToWindow(ctx context.Context, requestedPaneID entity.PaneID) error {

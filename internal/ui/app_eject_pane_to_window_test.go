@@ -234,20 +234,32 @@ func TestApp_EjectActivePaneToWindowNoopsWhenRequestedPaneIsNotActiveWorkspacePa
 	}
 }
 
-func TestApp_EjectActivePaneToWindowNoopsForInternalSystemPane(t *testing.T) {
-	pane := entity.NewPane("pane-a")
-	pane.URI = "dumb://history"
-	app, _, sourceTab := newEjectTestApp(t, entity.NewTab("source-tab", "source-ws", pane))
+func TestApp_EjectActivePaneToWindowMovesInternalSystemPane(t *testing.T) {
+	for _, uri := range []string{"dumb://home", "dumb://history"} {
+		t.Run(uri, func(t *testing.T) {
+			app, _, sourceTab := newEjectTestApp(t, stackedTab("source-tab", "source-ws", "pane-a", "pane-b"))
+			sourceTab.Workspace.FindPane("pane-b").Pane.URI = uri
+			sourceTab.Workspace.ActivePaneID = "pane-b"
 
-	if err := app.EjectActivePaneToWindow(context.Background(), ""); err != nil {
-		t.Fatalf("EjectActivePaneToWindow returned error: %v", err)
-	}
+			if err := app.EjectActivePaneToWindow(context.Background(), ""); err != nil {
+				t.Fatalf("EjectActivePaneToWindow returned error: %v", err)
+			}
 
-	if got := len(app.browserWindows); got != 1 {
-		t.Fatalf("browserWindows length = %d, want unchanged source only", got)
-	}
-	if sourceTab.Workspace.FindPane("pane-a") == nil {
-		t.Fatal("source system pane was moved")
+			targetWindow := app.browserWindows["target-window"]
+			if targetWindow == nil {
+				t.Fatal("target window was not registered")
+			}
+			if got := targetWindow.tabs.Count(); got != 1 {
+				t.Fatalf("target tab count = %d, want 1", got)
+			}
+			moved := targetWindow.tabs.Tabs[0].Workspace.FindPane("pane-b")
+			if moved == nil || moved.Pane.URI != uri {
+				t.Fatalf("target window does not hold the %s pane", uri)
+			}
+			if sourceTab.Workspace.FindPane("pane-b") != nil {
+				t.Fatal("source workspace still contains moved system pane")
+			}
+		})
 	}
 }
 
