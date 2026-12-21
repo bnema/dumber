@@ -67,3 +67,38 @@ func Repair(skip ...int) Result {
 	}
 	return res
 }
+
+// Snapshot holds the kernel handlers of a few signals at one point in time.
+type Snapshot struct {
+	actions map[int]kernelSigaction
+	err     error
+}
+
+// Capture records the current kernel handlers of signals, so that Restore can
+// give them back after a native library replaces them. The Go runtime does not
+// notice such a replacement: signal.Notify never reinstalls a handler the
+// runtime believes it still owns.
+func Capture(signals ...int) Snapshot {
+	snap := Snapshot{actions: make(map[int]kernelSigaction, len(signals))}
+	for _, sig := range signals {
+		var act kernelSigaction
+		if err := rtSigaction(sig, nil, &act); err != nil {
+			snap.err = errors.Join(snap.err, fmt.Errorf("capture signal %d: %w", sig, err))
+			continue
+		}
+		snap.actions[sig] = act
+	}
+	return snap
+}
+
+// Restore reinstalls every captured handler exactly as it was, including
+// SIG_DFL and SIG_IGN. It returns capture and restore failures.
+func (s Snapshot) Restore() error {
+	err := s.err
+	for sig, act := range s.actions {
+		if e := rtSigaction(sig, &act, nil); e != nil {
+			err = errors.Join(err, fmt.Errorf("restore signal %d: %w", sig, e))
+		}
+	}
+	return err
+}

@@ -224,9 +224,9 @@ func checkSessionLog(rd io.Reader) []string {
 		case strings.Contains(line, "starting GTK main loop"):
 			started = watch
 		case strings.Contains(line, "cef: repaired signal handler missing SA_ONSTACK"):
-			// CEF init installs SIGHUP/SIGINT/SIGTERM/SIGCHLD handlers without
-			// SA_ONSTACK; Dumber repairs them once during startup and logs it.
-			// Those repairs are expected. Only repairs after the GTK main loop
+			// CEF init installs a SIGCHLD handler without SA_ONSTACK; Dumber
+			// repairs it once during startup and logs it. That repair is
+			// expected. Only repairs after the GTK main loop
 			// starts (heartbeat audits) mean Chromium reinstalled a handler.
 			if started {
 				repairs++

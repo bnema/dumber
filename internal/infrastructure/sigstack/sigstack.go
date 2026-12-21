@@ -7,6 +7,9 @@
 // signal to Go's handler (as JavaScriptCore does for faults it does not own),
 // the runtime aborts with "non-Go code set up signal handler without
 // SA_ONSTACK flag" instead of turning a fault into a panic.
+//
+// It also gives signals back to their previous handler when a native library
+// takes them over (see Capture).
 package sigstack
 
 import (
@@ -60,7 +63,7 @@ func Log(logger *zerolog.Logger, source string, res Result, level zerolog.Level,
 			Msg(source + ": repaired signal handler missing SA_ONSTACK")
 	}
 	for _, err := range res.Errors {
-		logger.Warn().Str("source", source).Err(err).Msg(source + ": signal handler SA_ONSTACK audit failed")
+		logger.Warn().Str("source", source).Err(err).Msg(source + ": signal handler repair or restore failed")
 	}
 	if debugWhenClean && len(res.Repaired) == 0 && len(res.Errors) == 0 {
 		logger.Debug().Str("source", source).Msg(source + ": all signal handlers already use SA_ONSTACK")
