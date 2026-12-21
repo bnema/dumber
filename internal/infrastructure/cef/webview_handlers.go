@@ -977,11 +977,25 @@ func (h *handlerSet) OnAfterCreated(browser purecef.Browser) {
 		if h.wv.engine != nil {
 			h.wv.engine.activity.NoteCreationResolved()
 		}
-		host.CloseBrowser(1)
+		h.wv.postCloseCreatedBrowser(host, browserID)
 		return
 	}
 
 	h.finishAfterCreated(browser, host, state)
+}
+
+// postCloseCreatedBrowser closes a browser from its own OnAfterCreated. CEF
+// still uses the browser after that callback returns, so closing it inline
+// would destroy state CEF is about to read: the close runs as a later task.
+func (wv *WebView) postCloseCreatedBrowser(host purecef.BrowserHost, browserID int32) {
+	task := cefNewTask(cefTaskFunc(func() { host.CloseBrowser(1) }))
+	if result := cefPostTask(purecef.ThreadIDTidUi, task); result != 1 {
+		logging.FromContext(wv.ctx).Error().
+			Int32("result", result).
+			Int32("browser_id", browserID).
+			Uint64("webview_id", uint64(wv.id)).
+			Msg("cef: failed to post browser close after creation; browser stays open")
+	}
 }
 
 func (h *handlerSet) attachAfterCreatedBrowser(
@@ -1114,7 +1128,11 @@ func (h *handlerSet) finishAfterCreated(
 	if h.wv.destroyed.Load() {
 		// Destroy ran before the host existed, so nothing else closes this
 		// browser: without this its page would outlive the closed view.
-		host.CloseBrowser(1)
+		browserID := int32(0)
+		if browser != nil {
+			browserID = browser.GetIdentifier()
+		}
+		h.wv.postCloseCreatedBrowser(host, browserID)
 		return
 	}
 	h.wv.stopNativePopupFallbackTimer()
@@ -1149,8 +1167,31 @@ func (h *handlerSet) DoClose(_ purecef.Browser) bool {
 	return false
 }
 
+// closingDuplicateBrowser reports whether the closing browser is a rejected
+// duplicate that shares these handlers with the view's live browser. It was
+// never registered, so its close must leave the live view untouched.
+func (h *handlerSet) closingDuplicateBrowser(browser purecef.Browser) (int32, bool) {
+	if browser == nil {
+		return 0, false
+	}
+	h.wv.mu.RLock()
+	live := h.wv.browser
+	h.wv.mu.RUnlock()
+	if live == nil {
+		return 0, false
+	}
+	closingID := browser.GetIdentifier()
+	return closingID, live.GetIdentifier() != closingID
+}
+
 // OnBeforeClose fires the OnClose callback.
 func (h *handlerSet) OnBeforeClose(browser purecef.Browser) {
+	if closingID, duplicate := h.closingDuplicateBrowser(browser); duplicate {
+		if h.wv.engine != nil {
+			h.wv.engine.activity.DropBrowser(closingID)
+		}
+		return
+	}
 	h.denyPendingPermissions()
 	if h.wv.engine != nil {
 		// Count the teardown scheduled below before the view leaves the
