@@ -121,10 +121,10 @@ func TestApplySearchResults_EmptyResultsApplied(t *testing.T) {
 }
 
 func TestApplyDeletedEntryLocked_RecomputesBrowseState(t *testing.T) {
-	now := time.Now()
+	now := time.Now() // One time for all entries: they must share a day group, even just after midnight.
 	keepA := &entity.HistoryEntry{ID: 1, URL: "https://keep-a.com", Title: "Keep A", LastVisited: now}
-	deleteMe := &entity.HistoryEntry{ID: 2, URL: "https://delete-me.com", Title: "Delete Me", LastVisited: now.Add(-time.Minute)}
-	keepB := &entity.HistoryEntry{ID: 3, URL: "https://keep-b.com", Title: "Keep B", LastVisited: now.Add(-2 * time.Minute)}
+	deleteMe := &entity.HistoryEntry{ID: 2, URL: "https://delete-me.com", Title: "Delete Me", LastVisited: now}
+	keepB := &entity.HistoryEntry{ID: 3, URL: "https://keep-b.com", Title: "Keep B", LastVisited: now}
 
 	hs := newTestSidebarSearchHarness()
 	hs.allEntries = []*entity.HistoryEntry{keepA, deleteMe, keepB}
