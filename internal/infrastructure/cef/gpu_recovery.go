@@ -4,6 +4,7 @@ import (
 	"time"
 
 	purecef "bnema.dev/purego-cef/cef"
+	cef2gtk "bnema.dev/purego-cef2gtk"
 	"github.com/rs/zerolog"
 
 	"bnema.dev/dumber/internal/logging"
@@ -12,14 +13,18 @@ import (
 // GPU process crash recovery.
 //
 // When Chromium's GPU process dies and is relaunched, existing OSR browsers
-// stop receiving OnAcceleratedPaint even though the CEF UI/IO threads and GTK
+// stop receiving paints even though the CEF UI/IO threads and GTK
 // stay alive. Recovery is two-staged per live view:
 //
 //  1. a render pulse (the same one used by the stall watchdog) on the CEF UI
 //     thread, which is cheap and often enough to re-establish the compositor
 //     output;
-//  2. if no accelerated paint arrived within gpuRecoveryVerifyDelay, a page
+//  2. if no paint arrived within gpuRecoveryVerifyDelay, a page
 //     reload, which recreates the renderer's compositor frame sink.
+//
+// After repeated crashes Chromium stops using the GPU and delivers software
+// frames. The view is then alive, so these count as recovery: a reload would
+// only lose what the user typed in the page.
 //
 // Unlike the stall watchdog, this path is always on and not env-gated.
 //
@@ -51,20 +56,31 @@ const (
 	gpuRecoveryVerifyDelay = renderRecoveryVerifyDelay
 )
 
-// gpuRecoveryPaintCount reads the accelerated paint counter of a bridge. It is
-// a variable so tests can simulate paints without a live GTK/GL bridge.
-var gpuRecoveryPaintCount = func(bridge *Cef2gtkAdapter) int {
-	return bridge.Diagnostics().AcceleratedPaints
+// renderBridgeDiagnostics reads the paint diagnostics of a bridge. It is a
+// variable so tests can simulate paints without a live GTK/GL bridge.
+var renderBridgeDiagnostics = (*Cef2gtkAdapter).Diagnostics
+
+// noteSoftwareRendering warns that Chromium does not composite on the GPU. The
+// GPU process is shared, so every view falls back; one warning covers the app.
+func (e *Engine) noteSoftwareRendering() {
+	if e == nil || !e.softwareRenderingWarned.CompareAndSwap(false, true) {
+		return
+	}
+	logging.FromContext(e.currentContext()).Warn().
+		Msg("cef: pages are now drawn in software and will be slower; " +
+			"if the GPU process crashed, restart Dumber to use the GPU again")
 }
 
 // noteGPUProcessLaunch is called for every GPU process launch with the
 // running launch count. The first launch is normal startup; later ones mean a
-// crash and relaunch. It only schedules work, so it is safe on the CEF
-// browser-process launcher thread.
+// crash and relaunch. It only records the time and schedules work, so it is
+// safe on the CEF browser-process launcher thread.
 func (e *Engine) noteGPUProcessLaunch(launchCount uint64) {
 	if e == nil || launchCount <= 1 {
 		return
 	}
+	launchedAt := time.Now()
+	e.gpuRelaunchedAt.Store(&launchedAt)
 	if !e.gpuRecoveryScheduled.CompareAndSwap(false, true) {
 		return
 	}
@@ -73,6 +89,16 @@ func (e *Engine) noteGPUProcessLaunch(launchCount uint64) {
 		Dur("delay", gpuRecoveryDelay).
 		Msg("cef: gpu process relaunched, scheduling render recovery")
 	cefScheduleAfter(gpuRecoveryDelay, e.runGPURecoveryPass)
+}
+
+// paintedInSoftwareSinceRelaunch reports whether the view received a software
+// frame after the last GPU process relaunch.
+func (e *Engine) paintedInSoftwareSinceRelaunch(diag cef2gtk.Diagnostics) bool {
+	if e == nil {
+		return false
+	}
+	relaunchedAt := e.gpuRelaunchedAt.Load()
+	return relaunchedAt != nil && latestDiagnosticEventTime(diag, softwarePaintEvent).After(*relaunchedAt)
 }
 
 // runGPURecoveryPass starts recovery for every live view.
@@ -125,12 +151,12 @@ func (wv *WebView) startGPURecovery() {
 		}
 		// The baseline is taken here, right before the pulse, so paints that
 		// landed while the task was queued do not count as pulse recovery.
-		before := gpuRecoveryPaintCount(bridge)
+		before := deliveredPaints(renderBridgeDiagnostics(bridge))
 		pulseRender(host)
 		logging.FromContext(wv.ctx).Warn().
 			Uint64("webview_id", uint64(wv.id)).
 			Int32("browser_id", browserID).
-			Int("accelerated_paints_before", before).
+			Int("paints_before", before).
 			Msg(msg + " executed")
 		// The verify window starts after the pulse ran, and only for a pulse
 		// that actually ran (not for a skipped or stale one).
@@ -138,7 +164,8 @@ func (wv *WebView) startGPURecovery() {
 	})
 }
 
-// verifyGPURecovery is stage 2: reload the view if the pulse produced no paint.
+// verifyGPURecovery is stage 2: reload the view if the pulse produced no paint
+// and the view does not already draw in software.
 func (wv *WebView) verifyGPURecovery(gen uint64, browserID int32, before int) {
 	if wv.gpuRecoveryGen.Load() != gen {
 		return // superseded by a newer attempt
@@ -147,16 +174,23 @@ func (wv *WebView) verifyGPURecovery(gen uint64, browserID int32, before int) {
 	if bridge == nil || wv.ctx == nil {
 		return
 	}
-	after := gpuRecoveryPaintCount(bridge)
+	diag := renderBridgeDiagnostics(bridge)
+	after := deliveredPaints(diag)
 	event := func() *zerolog.Event {
 		return logging.FromContext(wv.ctx).Warn().
 			Uint64("webview_id", uint64(wv.id)).
 			Int32("browser_id", browserID).
-			Int("accelerated_paints_before", before).
-			Int("accelerated_paints_after", after)
+			Int("paints_before", before).
+			Int("paints_after", after)
 	}
 	if after > before {
 		event().Str("action", "none").Msg("cef: gpu recovery pulse recovered view")
+		return
+	}
+	// A still page may have drawn in software before the pulse, and have nothing
+	// new to draw since. Its content is on screen, so it must not be reloaded.
+	if wv.engine.paintedInSoftwareSinceRelaunch(diag) {
+		event().Str("action", "none").Msg("cef: gpu recovery view already draws in software")
 		return
 	}
 	// Reload waits on a synchronous GTK dispatch, during which the view can be

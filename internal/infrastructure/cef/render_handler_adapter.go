@@ -58,6 +58,18 @@ func newDumberRenderHandler(wv *WebView) purecef.RenderHandler {
 	}
 	h.a11y = newAccessibilityHandler(sink)
 
+	h.main = wv.viewBridge.RenderHandler(newMainRenderHooks(wv))
+
+	if wv.popupSurface != nil {
+		h.popupSurface = wv.popupSurface
+		h.popup = wv.popupSurface.RenderHandler(newPopupRenderHooks(wv))
+	}
+
+	return h
+}
+
+// newMainRenderHooks builds the hooks of the page surface.
+func newMainRenderHooks(wv *WebView) cef2gtk.Hooks {
 	var unsupportedPaintOnce sync.Once
 	hooks := startupPresentationHooks(activeStartupTrace())
 	// Tear down the theme background flash guard once the first frame is
@@ -67,6 +79,11 @@ func newDumberRenderHandler(wv *WebView) purecef.RenderHandler {
 		if firstAcceleratedPaint != nil {
 			firstAcceleratedPaint()
 		}
+		wv.markFirstFramePainted()
+	}
+	hooks.OnSoftwareFallback = func() {
+		wv.engine.noteSoftwareRendering()
+		// A view created after the fallback never gets an accelerated paint.
 		wv.markFirstFramePainted()
 	}
 	hooks.OnUnsupportedPaint = func() {
@@ -84,28 +101,28 @@ func newDumberRenderHandler(wv *WebView) purecef.RenderHandler {
 	hooks.OnTextSelectionChanged = func(selectedText string, _ *purecef.Range) {
 		handleRenderTextSelectionChanged(wv, selectedText)
 	}
-	h.main = wv.viewBridge.RenderHandler(hooks)
+	return hooks
+}
 
-	if wv.popupSurface != nil {
-		var popupUnsupportedPaintOnce sync.Once
-		h.popupSurface = wv.popupSurface
-		h.popup = wv.popupSurface.RenderHandler(cef2gtk.Hooks{
-			OnUnsupportedPaint: func() {
-				popupUnsupportedPaintOnce.Do(func() {
-					if wv.ctx != nil {
-						logging.FromContext(wv.ctx).Warn().Msg("cef: unsupported CPU paint from popup surface")
-					}
-				})
-			},
-			OnError: func(err error) {
+// newPopupRenderHooks builds the hooks of the surface that shows popup widgets,
+// such as an open select list.
+func newPopupRenderHooks(wv *WebView) cef2gtk.Hooks {
+	var unsupportedPaintOnce sync.Once
+	return cef2gtk.Hooks{
+		OnSoftwareFallback: wv.engine.noteSoftwareRendering,
+		OnUnsupportedPaint: func() {
+			unsupportedPaintOnce.Do(func() {
 				if wv.ctx != nil {
-					logging.FromContext(wv.ctx).Warn().Err(err).Msg("cef: popup surface render error")
+					logging.FromContext(wv.ctx).Warn().Msg("cef: unsupported CPU paint from popup surface")
 				}
-			},
-		})
+			})
+		},
+		OnError: func(err error) {
+			if wv.ctx != nil {
+				logging.FromContext(wv.ctx).Warn().Err(err).Msg("cef: popup surface render error")
+			}
+		},
 	}
-
-	return h
 }
 
 func (h *dumberRenderHandler) renderTargetForPaint(elementType purecef.PaintElementType) purecef.RenderHandler {

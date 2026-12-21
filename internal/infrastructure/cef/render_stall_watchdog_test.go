@@ -79,3 +79,43 @@ func TestLatestDiagnosticEventHelpers(t *testing.T) {
 		t.Fatalf("latest accelerated paint time = %v, want %v", got, now.Add(-3*time.Second))
 	}
 }
+
+func TestSoftwarePaintsCountAsRenderProgress(t *testing.T) {
+	now := time.Now()
+	accelerated := cef2gtk.DiagnosticEvent{Time: now.Add(-time.Minute), Kind: "accelerated-paint"}
+	software := cef2gtk.DiagnosticEvent{Time: now.Add(-time.Second), Kind: "software-paint"}
+	fallback := cef2gtk.Diagnostics{
+		AcceleratedPaints: 3, SoftwarePaints: 4, UnsupportedPaints: 5,
+		Events: []cef2gtk.DiagnosticEvent{accelerated, software},
+	}
+	if got := deliveredPaints(fallback); got != 7 {
+		t.Fatalf("delivered paints = %d, want 7", got)
+	}
+	if got := lastPaintTime(fallback); !got.Equal(software.Time) {
+		t.Fatalf("last paint = %v, want the software paint %v", got, software.Time)
+	}
+	gpuOnly := cef2gtk.Diagnostics{Events: []cef2gtk.DiagnosticEvent{accelerated}}
+	if got := lastPaintTime(gpuOnly); !got.Equal(accelerated.Time) {
+		t.Fatalf("last paint = %v, want the accelerated paint %v", got, accelerated.Time)
+	}
+	if got := lastPaintTime(cef2gtk.Diagnostics{}); !got.IsZero() {
+		t.Fatalf("last paint without frames = %v, want zero", got)
+	}
+}
+
+func TestStallWatchdogAcceptsSoftwarePaints(t *testing.T) {
+	h := newGPURecoveryHarness(t)
+	wv, _, _ := newGPURecoveryView(1)
+	wv.isLoading = true
+	now := time.Now()
+	h.diag[wv.viewBridge] = cef2gtk.Diagnostics{Events: []cef2gtk.DiagnosticEvent{
+		{Time: now.Add(-2 * renderStallWarnAfter), Kind: "accelerated-paint"},
+	}}
+	if _, stalled := wv.shouldLogRenderStall(wv.viewBridge, now, time.Time{}); !stalled {
+		t.Fatal("a view without recent paints is not reported as stalled")
+	}
+	h.paintSoftware(wv, now)
+	if _, stalled := wv.shouldLogRenderStall(wv.viewBridge, now, time.Time{}); stalled {
+		t.Fatal("a view that draws in software is reported as stalled")
+	}
+}

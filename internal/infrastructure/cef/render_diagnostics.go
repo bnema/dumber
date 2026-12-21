@@ -13,7 +13,7 @@ import (
 const (
 	renderStallRecoveryCooldown = 10 * time.Second
 	// renderRecoveryVerifyDelay is how long a render pulse gets to produce a
-	// new accelerated paint before its outcome is evaluated.
+	// new paint before its outcome is evaluated.
 	renderRecoveryVerifyDelay = 2 * time.Second
 )
 
@@ -28,7 +28,7 @@ func (e *Engine) logAllWebViewRenderSnapshots(now time.Time, _ port.WebViewID, r
 		}
 		diag := wv.viewBridge.Diagnostics()
 		lastPaintAge := time.Duration(0)
-		if lastPaint := latestDiagnosticEventTime(diag, "accelerated-paint"); !lastPaint.IsZero() {
+		if lastPaint := lastPaintTime(diag); !lastPaint.IsZero() {
 			lastPaintAge = now.Sub(lastPaint)
 		}
 		wv.mu.RLock()
@@ -88,9 +88,10 @@ func (wv *WebView) logRenderDiagnosticSnapshot(
 		Bool("audio_playing", audioPlaying).
 		Uint64("audio_packets", wv.audioPacketCount.Load()).
 		Uint64("audio_writes", wv.audioWriteCount.Load()).
-		Int64("last_accelerated_paint_age_ms", durationMillis(lastPaintAge)).
+		Int64("last_paint_age_ms", durationMillis(lastPaintAge)).
 		Str("render_backend", diag.Backend).
 		Int("accelerated_paints", diag.AcceleratedPaints).
+		Int("software_paints", diag.SoftwarePaints).
 		Int("unsupported_paints", diag.UnsupportedPaints).
 		Int("accelerated_paint_errors", diag.AcceleratedPaintErrors).
 		Int("import_failures", diag.ImportFailures).
@@ -153,7 +154,7 @@ func (wv *WebView) maybeRunRenderStallRecovery(now time.Time, _ *Cef2gtkAdapter,
 	logging.FromContext(wv.ctx).Warn().
 		Uint64("webview_id", uint64(wv.id)).
 		Int32("browser_id", browserID).
-		Int("accelerated_paints_before", paintsBefore).
+		Int("paints_before", paintsBefore).
 		Msg("cef: render stall recovery pulse scheduled")
 	const msg = "cef: render stall recovery pulse"
 	posted := wv.postRenderPulseTask(msg, func(host purecef.BrowserHost, _ *Cef2gtkAdapter) {
@@ -183,12 +184,12 @@ func (wv *WebView) maybeRunRenderStallRecovery(now time.Time, _ *Cef2gtkAdapter,
 		if bridge == nil || wv.ctx == nil {
 			return
 		}
-		after := bridge.Diagnostics().AcceleratedPaints
+		after := deliveredPaints(bridge.Diagnostics())
 		logging.FromContext(wv.ctx).Warn().
 			Uint64("webview_id", uint64(wv.id)).
 			Int32("browser_id", browserID).
-			Int("accelerated_paints_before", paintsBefore).
-			Int("accelerated_paints_after", after).
+			Int("paints_before", paintsBefore).
+			Int("paints_after", after).
 			Bool("recovered", after > paintsBefore).
 			Msg("cef: render stall recovery pulse result")
 	})
