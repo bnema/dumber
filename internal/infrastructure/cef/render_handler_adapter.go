@@ -58,6 +58,34 @@ func newDumberRenderHandler(wv *WebView) purecef.RenderHandler {
 	}
 	h.a11y = newAccessibilityHandler(sink)
 
+	h.main = wv.viewBridge.RenderHandler(newMainRenderHooks(wv))
+
+	if wv.popupSurface != nil {
+		var popupUnsupportedPaintOnce sync.Once
+		h.popupSurface = wv.popupSurface
+		h.popup = wv.popupSurface.RenderHandler(cef2gtk.Hooks{
+			OnSoftwareFallback: wv.engine.noteSoftwareRendering,
+			OnUnsupportedPaint: func() {
+				popupUnsupportedPaintOnce.Do(func() {
+					if wv.ctx != nil {
+						logging.FromContext(wv.ctx).Warn().Msg("cef: unsupported CPU paint from popup surface")
+					}
+				})
+			},
+			OnError: func(err error) {
+				if wv.ctx != nil {
+					logging.FromContext(wv.ctx).Warn().Err(err).Msg("cef: popup surface render error")
+				}
+			},
+		})
+	}
+
+	return h
+}
+
+// newMainRenderHooks builds the hooks of the page surface. The popup surface
+// has its own.
+func newMainRenderHooks(wv *WebView) cef2gtk.Hooks {
 	var unsupportedPaintOnce sync.Once
 	hooks := startupPresentationHooks(activeStartupTrace())
 	// Tear down the theme background flash guard once the first frame is
@@ -89,29 +117,7 @@ func newDumberRenderHandler(wv *WebView) purecef.RenderHandler {
 	hooks.OnTextSelectionChanged = func(selectedText string, _ *purecef.Range) {
 		handleRenderTextSelectionChanged(wv, selectedText)
 	}
-	h.main = wv.viewBridge.RenderHandler(hooks)
-
-	if wv.popupSurface != nil {
-		var popupUnsupportedPaintOnce sync.Once
-		h.popupSurface = wv.popupSurface
-		h.popup = wv.popupSurface.RenderHandler(cef2gtk.Hooks{
-			OnSoftwareFallback: wv.engine.noteSoftwareRendering,
-			OnUnsupportedPaint: func() {
-				popupUnsupportedPaintOnce.Do(func() {
-					if wv.ctx != nil {
-						logging.FromContext(wv.ctx).Warn().Msg("cef: unsupported CPU paint from popup surface")
-					}
-				})
-			},
-			OnError: func(err error) {
-				if wv.ctx != nil {
-					logging.FromContext(wv.ctx).Warn().Err(err).Msg("cef: popup surface render error")
-				}
-			},
-		})
-	}
-
-	return h
+	return hooks
 }
 
 func (h *dumberRenderHandler) renderTargetForPaint(elementType purecef.PaintElementType) purecef.RenderHandler {
