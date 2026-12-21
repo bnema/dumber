@@ -61,30 +61,14 @@ func newDumberRenderHandler(wv *WebView) purecef.RenderHandler {
 	h.main = wv.viewBridge.RenderHandler(newMainRenderHooks(wv))
 
 	if wv.popupSurface != nil {
-		var popupUnsupportedPaintOnce sync.Once
 		h.popupSurface = wv.popupSurface
-		h.popup = wv.popupSurface.RenderHandler(cef2gtk.Hooks{
-			OnSoftwareFallback: wv.engine.noteSoftwareRendering,
-			OnUnsupportedPaint: func() {
-				popupUnsupportedPaintOnce.Do(func() {
-					if wv.ctx != nil {
-						logging.FromContext(wv.ctx).Warn().Msg("cef: unsupported CPU paint from popup surface")
-					}
-				})
-			},
-			OnError: func(err error) {
-				if wv.ctx != nil {
-					logging.FromContext(wv.ctx).Warn().Err(err).Msg("cef: popup surface render error")
-				}
-			},
-		})
+		h.popup = wv.popupSurface.RenderHandler(newPopupRenderHooks(wv))
 	}
 
 	return h
 }
 
-// newMainRenderHooks builds the hooks of the page surface. The popup surface
-// has its own.
+// newMainRenderHooks builds the hooks of the page surface.
 func newMainRenderHooks(wv *WebView) cef2gtk.Hooks {
 	var unsupportedPaintOnce sync.Once
 	hooks := startupPresentationHooks(activeStartupTrace())
@@ -118,6 +102,27 @@ func newMainRenderHooks(wv *WebView) cef2gtk.Hooks {
 		handleRenderTextSelectionChanged(wv, selectedText)
 	}
 	return hooks
+}
+
+// newPopupRenderHooks builds the hooks of the surface that shows popup widgets,
+// such as an open select list.
+func newPopupRenderHooks(wv *WebView) cef2gtk.Hooks {
+	var unsupportedPaintOnce sync.Once
+	return cef2gtk.Hooks{
+		OnSoftwareFallback: wv.engine.noteSoftwareRendering,
+		OnUnsupportedPaint: func() {
+			unsupportedPaintOnce.Do(func() {
+				if wv.ctx != nil {
+					logging.FromContext(wv.ctx).Warn().Msg("cef: unsupported CPU paint from popup surface")
+				}
+			})
+		},
+		OnError: func(err error) {
+			if wv.ctx != nil {
+				logging.FromContext(wv.ctx).Warn().Err(err).Msg("cef: popup surface render error")
+			}
+		},
+	}
 }
 
 func (h *dumberRenderHandler) renderTargetForPaint(elementType purecef.PaintElementType) purecef.RenderHandler {

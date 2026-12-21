@@ -7,6 +7,7 @@ import (
 	"time"
 
 	purecef "bnema.dev/purego-cef/cef"
+	cef2gtk "bnema.dev/purego-cef2gtk"
 	"github.com/stretchr/testify/require"
 
 	"bnema.dev/dumber/internal/application/port"
@@ -56,7 +57,7 @@ type scheduledCall struct {
 type gpuRecoveryHarness struct {
 	mu        sync.Mutex
 	scheduled []scheduledCall
-	paints    map[*Cef2gtkAdapter]int
+	diag      map[*Cef2gtkAdapter]cef2gtk.Diagnostics
 	// beforePost, when set, runs right before a posted UI task executes. It
 	// lets tests change view state between scheduling and execution.
 	beforePost func()
@@ -79,7 +80,17 @@ func (h *gpuRecoveryHarness) runHeld() {
 func (h *gpuRecoveryHarness) setPaints(wv *WebView, n int) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.paints[wv.viewBridge] = n
+	h.diag[wv.viewBridge] = cef2gtk.Diagnostics{AcceleratedPaints: n}
+}
+
+// paintSoftware records one more software frame, received at the given time.
+func (h *gpuRecoveryHarness) paintSoftware(wv *WebView, at time.Time) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	diag := h.diag[wv.viewBridge]
+	diag.SoftwarePaints++
+	diag.Events = append(diag.Events, cef2gtk.DiagnosticEvent{Time: at, Kind: "software-paint"})
+	h.diag[wv.viewBridge] = diag
 }
 
 func (h *gpuRecoveryHarness) pending() []scheduledCall {
@@ -92,10 +103,10 @@ func (h *gpuRecoveryHarness) pending() []scheduledCall {
 // tasks run inline; scheduled callbacks are queued until flush is called.
 func newGPURecoveryHarness(t *testing.T) *gpuRecoveryHarness {
 	t.Helper()
-	h := &gpuRecoveryHarness{paints: map[*Cef2gtkAdapter]int{}}
-	oldNew, oldPost, oldAfter, oldPaints := cefNewTask, cefPostTask, cefScheduleAfter, gpuRecoveryPaintCount
+	h := &gpuRecoveryHarness{diag: map[*Cef2gtkAdapter]cef2gtk.Diagnostics{}}
+	oldNew, oldPost, oldAfter, oldPaints := cefNewTask, cefPostTask, cefScheduleAfter, renderBridgeDiagnostics
 	t.Cleanup(func() {
-		cefNewTask, cefPostTask, cefScheduleAfter, gpuRecoveryPaintCount = oldNew, oldPost, oldAfter, oldPaints
+		cefNewTask, cefPostTask, cefScheduleAfter, renderBridgeDiagnostics = oldNew, oldPost, oldAfter, oldPaints
 	})
 	cefNewTask = func(task purecef.Task) purecef.Task { return task }
 	cefPostTask = func(_ purecef.ThreadID, task purecef.Task) int32 {
@@ -116,10 +127,10 @@ func newGPURecoveryHarness(t *testing.T) *gpuRecoveryHarness {
 		defer h.mu.Unlock()
 		h.scheduled = append(h.scheduled, scheduledCall{delay: delay, fn: fn})
 	}
-	gpuRecoveryPaintCount = func(bridge *Cef2gtkAdapter) int {
+	renderBridgeDiagnostics = func(bridge *Cef2gtkAdapter) cef2gtk.Diagnostics {
 		h.mu.Lock()
 		defer h.mu.Unlock()
-		return h.paints[bridge]
+		return h.diag[bridge]
 	}
 	return h
 }
@@ -234,6 +245,48 @@ func TestGPURecovery_ViewThatDoesNotPaintIsReloaded(t *testing.T) {
 	h.flush() // paints unchanged
 
 	require.Equal(t, 1, browser.reloads)
+}
+
+func TestGPURecovery_SoftwareFrameAfterPulseIsNotReloaded(t *testing.T) {
+	h := newGPURecoveryHarness(t)
+	wv, _, browser := newGPURecoveryView(1)
+	e := newGPURecoveryEngine(wv)
+	h.setPaints(wv, 10)
+
+	e.runGPURecoveryPass()
+	h.paintSoftware(wv, time.Now())
+	h.flush()
+
+	require.Zero(t, browser.reloads)
+}
+
+// A still page can draw its software frame before the pulse and nothing after.
+func TestGPURecovery_StillPageDrawnInSoftwareSinceRelaunch(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		painted time.Duration // relative to the relaunch
+		reloads int
+	}{
+		{"painted after the relaunch", time.Millisecond, 0},
+		{"painted before the relaunch", -time.Millisecond, 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newGPURecoveryHarness(t)
+			wv, _, browser := newGPURecoveryView(1)
+			e := newGPURecoveryEngine(wv)
+			wv.engine = e
+			wv.gtkDispatch = func(fn func()) { fn() }
+			h.setPaints(wv, 10)
+			e.recordChildProcessLaunch("gpu-process", "", "", "", "")
+			e.recordChildProcessLaunch("gpu-process", "", "", "", "")
+			h.paintSoftware(wv, e.gpuRelaunchedAt.Load().Add(tt.painted))
+
+			h.flush() // the pass: pulse
+			h.flush() // the verification, without any new frame
+
+			require.Equal(t, tt.reloads, browser.reloads)
+		})
+	}
 }
 
 func TestGPURecovery_OnlyStalledViewsAreReloaded(t *testing.T) {

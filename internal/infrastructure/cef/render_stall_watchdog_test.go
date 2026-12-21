@@ -102,3 +102,20 @@ func TestSoftwarePaintsCountAsRenderProgress(t *testing.T) {
 		t.Fatalf("last paint without frames = %v, want zero", got)
 	}
 }
+
+func TestStallWatchdogAcceptsSoftwarePaints(t *testing.T) {
+	h := newGPURecoveryHarness(t)
+	wv, _, _ := newGPURecoveryView(1)
+	wv.isLoading = true
+	now := time.Now()
+	h.diag[wv.viewBridge] = cef2gtk.Diagnostics{Events: []cef2gtk.DiagnosticEvent{
+		{Time: now.Add(-2 * renderStallWarnAfter), Kind: "accelerated-paint"},
+	}}
+	if _, stalled := wv.shouldLogRenderStall(wv.viewBridge, now, time.Time{}); !stalled {
+		t.Fatal("a view without recent paints is not reported as stalled")
+	}
+	h.paintSoftware(wv, now)
+	if _, stalled := wv.shouldLogRenderStall(wv.viewBridge, now, time.Time{}); stalled {
+		t.Fatal("a view that draws in software is reported as stalled")
+	}
+}

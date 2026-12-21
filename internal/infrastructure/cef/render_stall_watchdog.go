@@ -155,7 +155,7 @@ func (wv *WebView) collectStallDiagnostics(bridge *Cef2gtkAdapter, now time.Time
 		return renderStallDiagnostics{}, false
 	}
 
-	diag := bridge.Diagnostics()
+	diag := renderBridgeDiagnostics(bridge)
 	lastPaint := lastPaintTime(diag)
 	if lastPaint.IsZero() {
 		return renderStallDiagnostics{}, false
@@ -238,6 +238,12 @@ func (wv *WebView) logRenderStall(bridge *Cef2gtkAdapter, now time.Time, diag re
 		Msg("cef: rendering appears stalled")
 }
 
+// Kinds of the purego-cef2gtk diagnostic events recorded for each frame.
+const (
+	acceleratedPaintEvent = "accelerated-paint"
+	softwarePaintEvent    = "software-paint"
+)
+
 // deliveredPaints counts the frames CEF delivered, on the GPU or in software.
 func deliveredPaints(diag cef2gtk.Diagnostics) int {
 	return diag.AcceleratedPaints + diag.SoftwarePaints
@@ -245,8 +251,8 @@ func deliveredPaints(diag cef2gtk.Diagnostics) int {
 
 // lastPaintTime is when CEF last delivered a frame, on the GPU or in software.
 func lastPaintTime(diag cef2gtk.Diagnostics) time.Time {
-	accelerated := latestDiagnosticEventTime(diag, "accelerated-paint")
-	software := latestDiagnosticEventTime(diag, "software-paint")
+	accelerated := latestDiagnosticEventTime(diag, acceleratedPaintEvent)
+	software := latestDiagnosticEventTime(diag, softwarePaintEvent)
 	if software.After(accelerated) {
 		return software
 	}

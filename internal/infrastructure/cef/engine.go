@@ -71,6 +71,9 @@ type Engine struct {
 	gpuRelaunchCount                 atomic.Int32
 	// gpuRecoveryScheduled debounces GPU-relaunch recovery passes.
 	gpuRecoveryScheduled atomic.Bool
+	// gpuRelaunchedAt is when the last GPU process relaunch happened; nil before
+	// the first one.
+	gpuRelaunchedAt atomic.Pointer[time.Time]
 	// softwareRenderingWarned limits the software rendering warning to one.
 	softwareRenderingWarned atomic.Bool
 

@@ -14,20 +14,25 @@ import (
 func TestSoftwareRenderingWarnsOncePerApp(t *testing.T) {
 	var output bytes.Buffer
 	engine := &Engine{ctx: logging.WithContext(context.Background(), zerolog.New(&output))}
-	// The main and popup surfaces of every view report their own fallback.
-	for range 3 {
-		engine.noteSoftwareRendering()
+	warnings := func() int { return strings.Count(output.String(), "drawn in software") }
+	inline := func(fn func()) { fn() }
+
+	// Every surface of every view reports its own fallback.
+	newPopupRenderHooks(&WebView{engine: engine}).OnSoftwareFallback()
+	if got := warnings(); got != 1 {
+		t.Fatalf("popup surface: %d warnings, want 1", got)
 	}
-	log := output.String()
-	if got := strings.Count(log, "restart Dumber"); got != 1 {
-		t.Fatalf("warned %d times, want 1:\n%s", got, log)
+	newMainRenderHooks(&WebView{engine: engine, gtkDispatch: inline}).OnSoftwareFallback()
+	newMainRenderHooks(&WebView{engine: engine, gtkDispatch: inline}).OnSoftwareFallback()
+	if got := warnings(); got != 1 {
+		t.Fatalf("all surfaces: %d warnings, want 1:\n%s", got, output.String())
 	}
-	if !strings.Contains(log, `"level":"warn"`) {
-		t.Fatalf("not logged as a warning: %s", log)
+	if !strings.Contains(output.String(), `"level":"warn"`) {
+		t.Fatalf("not logged as a warning: %s", output.String())
 	}
 
-	var none *Engine
-	none.noteSoftwareRendering() // Views without an engine must not panic.
+	// Views without an engine must not panic.
+	newPopupRenderHooks(&WebView{}).OnSoftwareFallback()
 }
 
 // A view opened after the fallback only ever receives software frames, so the
@@ -49,7 +54,7 @@ func TestSoftwareFallbackRemovesBackgroundGuardOfNewView(t *testing.T) {
 	if !wv.firstFramePainted.Load() || dispatched != 1 {
 		t.Fatalf("painted=%t, guard removals=%d; want true and 1", wv.firstFramePainted.Load(), dispatched)
 	}
-	if got := strings.Count(output.String(), "restart Dumber"); got != 1 {
+	if got := strings.Count(output.String(), "drawn in software"); got != 1 {
 		t.Fatalf("warned %d times, want 1", got)
 	}
 	// If the GPU comes back, its first frame has nothing left to remove.
