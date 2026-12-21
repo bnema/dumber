@@ -130,7 +130,7 @@ func TestNewWithFileCreatesUserPrivateLogDirectoryAndFile(t *testing.T) {
 	}
 }
 
-func TestSessionFileWriter_DropsWritesAfterClose(t *testing.T) {
+func TestSessionFile_DropsWritesAfterClose(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
@@ -141,7 +141,7 @@ func TestSessionFileWriter_DropsWritesAfterClose(t *testing.T) {
 		t.Fatalf("create temp log file: %v", err)
 	}
 
-	writer := newSessionFileWriter(file)
+	writer := &SessionFile{file: file}
 
 	n, err := writer.Write([]byte("first\n"))
 	if err != nil {
@@ -172,7 +172,7 @@ func TestSessionFileWriter_DropsWritesAfterClose(t *testing.T) {
 	}
 }
 
-func TestSessionFileWriter_IgnoresExternallyClosedFile(t *testing.T) {
+func TestSessionFile_IgnoresExternallyClosedFile(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
@@ -183,7 +183,7 @@ func TestSessionFileWriter_IgnoresExternallyClosedFile(t *testing.T) {
 		t.Fatalf("create temp log file: %v", err)
 	}
 
-	writer := newSessionFileWriter(file)
+	writer := &SessionFile{file: file}
 	if closeErr := file.Close(); closeErr != nil {
 		t.Fatalf("close underlying file: %v", closeErr)
 	}
@@ -194,5 +194,42 @@ func TestSessionFileWriter_IgnoresExternallyClosedFile(t *testing.T) {
 	}
 	if n != len("late\n") {
 		t.Fatalf("write after external close returned %d, want %d", n, len("late\n"))
+	}
+}
+
+func TestSessionFileRotateMovesExistingLoggers(t *testing.T) {
+	dir := t.TempDir()
+	logger, file, err := NewWithSessionFile(Config{Level: zerolog.InfoLevel}, FileConfig{Enabled: true, LogDir: dir, SessionID: "first"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	child := logger.With().Str("component", "child").Logger()
+	child.Info().Msg("one")
+	if err := file.Rotate("second"); err != nil {
+		t.Fatal(err)
+	}
+	child.Info().Msg("two")
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Rotate("third"); err != nil {
+		t.Fatal(err)
+	}
+	child.Info().Msg("three")
+
+	for id, want := range map[string]string{"first": "one", "second": "two", "third": ""} {
+		content, err := os.ReadFile(filepath.Join(dir, SessionFilename(id)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Count(string(content), `"message"`); (want == "" && got != 0) ||
+			(want != "" && (got != 1 || !strings.Contains(string(content), want))) {
+			t.Fatalf("log of %s = %q, want only %q", id, content, want)
+		}
+	}
+
+	var disabled *SessionFile
+	if disabled.Rotate("x") != nil || disabled.Close() != nil {
+		t.Fatal("disabled file logging must be a no-op")
 	}
 }

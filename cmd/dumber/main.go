@@ -534,7 +534,7 @@ func runStandaloneOmnibox() int {
 		repos,
 		useCases,
 		nil,
-		"",
+		nil,
 		nil,
 	)
 	if err != nil {
@@ -756,7 +756,7 @@ func buildAndConfigureApp(
 		ctx, cfg, initResult.RuntimeProfile, initResult.ThemeManager,
 		initResult.ResolveThemeUC, initResult.ExternalThemeSource,
 		initResult.ExternalThemeWatcher, initResult.ColorResolver, initResult.AdwaitaDetector,
-		engine, repos, useCases, idleInhibitor, browserSession.Session.ID, browserSession.CrashReports(),
+		engine, repos, useCases, idleInhibitor, browserSession.Lifecycle, browserSession.CrashReports(),
 	)
 	if err != nil {
 		return nil, err
@@ -875,7 +875,7 @@ func configureDeferredInit(
 		if sessionAlreadyPersisted {
 			// Session was persisted eagerly, notify immediately
 			if uiDeps.OnSessionPersisted != nil {
-				uiDeps.OnSessionPersisted()
+				uiDeps.OnSessionPersisted(session.Session.ID)
 			}
 		} else if session.Persist != nil {
 			// Session persist is deferred, notify after it completes
@@ -889,7 +889,7 @@ func configureDeferredInit(
 						}
 					}
 					if uiDeps.OnSessionPersisted != nil {
-						uiDeps.OnSessionPersisted()
+						uiDeps.OnSessionPersisted(session.Session.ID)
 					}
 				}
 			}()
@@ -1175,7 +1175,7 @@ func buildUIDependencies(
 	repos *repositories,
 	uc *useCases,
 	idleInhibitor port.IdleInhibitor,
-	currentSessionID entity.SessionID,
+	currentSession port.CurrentSessionProvider,
 	startupCrashReports []string,
 ) (*ui.Dependencies, error) {
 	var filterManager port.FilterManager
@@ -1264,7 +1264,7 @@ func buildUIDependencies(
 		IdleInhibitor:    idleInhibitor,
 		SessionRepo:      repos.session,
 		SessionStateRepo: repos.sessionState,
-		CurrentSessionID: currentSessionID,
+		CurrentSession:   currentSession,
 		SnapshotUC:       uc.snapshot,
 		SnapshotServiceFactory: func(provider port.WindowStateProvider, intervalMs int) port.SnapshotService {
 			return snapshot.NewService(uc.snapshot, provider, intervalMs)

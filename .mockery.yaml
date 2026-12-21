@@ -165,6 +165,10 @@ packages:
       RuntimeVersionProbe: {}
       ScriptRefresher: {}
       SnapshotService: {}
+      CurrentSessionProvider: {}
+      SessionSnapshots: {}
+      SealedSnapshot: {}
+      BrowserSessionJournal: {}
       BrowserWindowOpener: {}
       BrowserLaunchRelay: {}
       ImageDataResolver: {}

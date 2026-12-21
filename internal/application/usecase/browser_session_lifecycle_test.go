@@ -1,0 +1,242 @@
+package usecase_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
+
+	portmocks "bnema.dev/dumber/internal/application/port/mocks"
+	"bnema.dev/dumber/internal/application/usecase"
+	"bnema.dev/dumber/internal/domain/entity"
+	repomocks "bnema.dev/dumber/internal/domain/repository/mocks"
+)
+
+type lifecycleFixture struct {
+	uc        *usecase.BrowserSessionLifecycleUseCase
+	repo      *repomocks.MockSessionRepository
+	journal   *portmocks.MockBrowserSessionJournal
+	snapshots *portmocks.MockSessionSnapshots
+}
+
+// newLifecycleFixture names the sessions s1, s2, ... in creation order.
+func newLifecycleFixture(t *testing.T) *lifecycleFixture {
+	t.Helper()
+	count := 0
+	next := func() *entity.Session {
+		count++
+		return &entity.Session{ID: entity.SessionID(fmt.Sprintf("s%d", count)), Type: entity.SessionTypeBrowser, StartedAt: time.Now()}
+	}
+	f := &lifecycleFixture{
+		repo:      repomocks.NewMockSessionRepository(t),
+		journal:   portmocks.NewMockBrowserSessionJournal(t),
+		snapshots: portmocks.NewMockSessionSnapshots(t),
+	}
+	f.uc = usecase.NewBrowserSessionLifecycleUseCase(
+		usecase.NewBrowserSessionLifetimeUseCase(f.repo, nil), f.journal, next(), next)
+	f.uc.BindSnapshots(f.snapshots)
+	return f
+}
+
+func sessionWithID(id entity.SessionID) any {
+	return mock.MatchedBy(func(s *entity.Session) bool { return s.ID == id })
+}
+
+func (f *lifecycleFixture) expectBegin(id entity.SessionID) (started *mock.Call) {
+	f.journal.EXPECT().Starting(mock.Anything, sessionWithID(id)).Once()
+	f.repo.EXPECT().Save(mock.Anything, sessionWithID(id)).Return(nil).Once()
+	return f.journal.EXPECT().Started(mock.Anything, sessionWithID(id)).Once()
+}
+
+func (f *lifecycleFixture) expectEnd(id entity.SessionID) (ended *mock.Call) {
+	f.repo.EXPECT().MarkEnded(mock.Anything, id, mock.Anything).Return(nil).Once()
+	return f.journal.EXPECT().Ended(mock.Anything, sessionWithID(id)).Once()
+}
+
+func TestBrowserSessionLifecycle_RotatesOnReopen(t *testing.T) {
+	ctx := testContext()
+	f := newLifecycleFixture(t)
+	require.Equal(t, entity.SessionID("s1"), f.uc.CurrentSessionID())
+
+	f.expectBegin("s1")
+	f.snapshots.EXPECT().SetReady(entity.SessionID("s1")).Twice()
+	require.NoError(t, f.uc.Activate(ctx))
+	require.NoError(t, f.uc.Activate(ctx), "a session is saved once")
+
+	sealed := portmocks.NewMockSealedSnapshot(t)
+	f.snapshots.EXPECT().Seal(entity.SessionID("s1")).Return(sealed).Once()
+	f.uc.Retire()
+	f.uc.Retire()
+	require.Empty(t, f.uc.CurrentSessionID(), "an idle process has no session")
+	require.NoError(t, f.uc.Activate(ctxAfterFlush(ctx, f, sealed)), "nothing to start while idle")
+
+	f.snapshots.EXPECT().Unseal().Once()
+	require.Equal(t, entity.SessionID("s2"), f.uc.Resume())
+	require.Equal(t, entity.SessionID("s2"), f.uc.Resume(), "a second window joins the session")
+	require.Equal(t, entity.SessionID("s2"), f.uc.CurrentSessionID())
+	f.expectBegin("s2")
+	f.snapshots.EXPECT().SetReady(entity.SessionID("s2")).Once()
+	require.NoError(t, f.uc.Activate(ctx))
+
+	f.expectEnd("s2")
+	require.NoError(t, f.uc.Close(ctx))
+	require.NoError(t, f.uc.Close(ctx), "sessions end once")
+	require.Empty(t, f.uc.Resume(), "no session starts after Close")
+	f.uc.Retire()
+}
+
+// ctxAfterFlush expects the retired s1 to be written, then ended.
+func ctxAfterFlush(ctx context.Context, f *lifecycleFixture, sealed *portmocks.MockSealedSnapshot) context.Context {
+	flush := sealed.EXPECT().Flush(ctx).Return(nil).Once()
+	f.repo.EXPECT().MarkEnded(ctx, entity.SessionID("s1"), mock.Anything).Return(nil).Once().NotBefore(flush)
+	f.journal.EXPECT().Ended(ctx, sessionWithID("s1")).Once()
+	return ctx
+}
+
+func TestBrowserSessionLifecycle_ReopenBeforeSettleEndsOldSessionFirst(t *testing.T) {
+	ctx := testContext()
+	f := newLifecycleFixture(t)
+	sealed := portmocks.NewMockSealedSnapshot(t)
+	f.snapshots.EXPECT().Seal(entity.SessionID("s1")).Return(sealed).Once()
+	f.snapshots.EXPECT().Unseal().Once()
+
+	// Closed before its row was written: the row comes first, then its snapshot.
+	f.uc.Retire()
+	f.uc.Resume()
+
+	begun := f.expectBegin("s1")
+	sealed.EXPECT().Flush(ctx).Return(nil).Once().NotBefore(begun)
+	ended := f.expectEnd("s1")
+	f.journal.EXPECT().Starting(mock.Anything, sessionWithID("s2")).Once().NotBefore(ended)
+	f.repo.EXPECT().Save(mock.Anything, sessionWithID("s2")).Return(nil).Once()
+	f.journal.EXPECT().Started(mock.Anything, sessionWithID("s2")).Once()
+	f.snapshots.EXPECT().SetReady(entity.SessionID("s2")).Once()
+
+	require.NoError(t, f.uc.Activate(ctx))
+	require.NoError(t, f.uc.Settle(ctx), "a late Settle has nothing left to do")
+}
+
+func TestBrowserSessionLifecycle_FailedStartKeepsSnapshotsClosed(t *testing.T) {
+	ctx := testContext()
+	f := newLifecycleFixture(t)
+	saveErr := errors.New("disk full")
+	f.journal.EXPECT().Starting(mock.Anything, sessionWithID("s1")).Once()
+	f.repo.EXPECT().Save(mock.Anything, sessionWithID("s1")).Return(saveErr).Once()
+
+	require.ErrorIs(t, f.uc.Activate(ctx), saveErr)
+	require.ErrorIs(t, f.uc.Activate(ctx), saveErr)
+	f.snapshots.AssertNotCalled(t, "SetReady", mock.Anything)
+
+	// Its captured state is not written either: there is no row to own it.
+	f.snapshots.EXPECT().Seal(entity.SessionID("s1")).Return(portmocks.NewMockSealedSnapshot(t)).Once()
+	f.uc.Retire()
+	f.expectEnd("s1")
+	require.NoError(t, f.uc.Settle(ctx))
+}
+
+func TestBrowserSessionLifecycle_SavesSessionDespiteCanceledCaller(t *testing.T) {
+	ctx, cancel := context.WithCancel(testContext())
+	cancel()
+	f := newLifecycleFixture(t)
+	f.journal.EXPECT().Starting(mock.Anything, sessionWithID("s1")).Once()
+	f.repo.EXPECT().Save(mock.Anything, sessionWithID("s1")).
+		RunAndReturn(func(saveCtx context.Context, _ *entity.Session) error { return saveCtx.Err() }).Once()
+	f.journal.EXPECT().Started(mock.Anything, sessionWithID("s1")).Once()
+	f.expectEnd("s1")
+	require.NoError(t, f.uc.Close(ctx))
+}
+
+func TestBrowserSessionLifecycle_RetriesSessionThatFailedToEnd(t *testing.T) {
+	ctx := testContext()
+	f := newLifecycleFixture(t)
+	f.expectBegin("s1")
+	sealed := portmocks.NewMockSealedSnapshot(t)
+	sealed.EXPECT().Flush(ctx).Return(nil).Once()
+	f.snapshots.EXPECT().Seal(entity.SessionID("s1")).Return(sealed).Once()
+	f.uc.Retire()
+
+	busy := errors.New("database is locked")
+	var endedAt []time.Time
+	f.repo.EXPECT().MarkEnded(ctx, entity.SessionID("s1"), mock.Anything).
+		RunAndReturn(func(_ context.Context, _ entity.SessionID, at time.Time) error {
+			endedAt = append(endedAt, at)
+			if len(endedAt) == 1 {
+				return busy
+			}
+			return nil
+		}).Twice()
+	f.journal.EXPECT().Ended(ctx, sessionWithID("s1")).Once()
+
+	require.ErrorIs(t, f.uc.Settle(ctx), busy)
+	require.NoError(t, f.uc.Close(ctx))
+	require.Equal(t, endedAt[0], endedAt[1], "the session ended when its last window closed")
+}
+
+func TestBrowserSessionLifecycle_FailedFlushStillEndsSession(t *testing.T) {
+	ctx := testContext()
+	f := newLifecycleFixture(t)
+	f.expectBegin("s1")
+	sealed := portmocks.NewMockSealedSnapshot(t)
+	sealed.EXPECT().Flush(ctx).Return(errors.New("disk full")).Once()
+	f.snapshots.EXPECT().Seal(entity.SessionID("s1")).Return(sealed).Once()
+	f.uc.Retire()
+	f.expectEnd("s1")
+	require.NoError(t, f.uc.Settle(ctx))
+}
+
+// Reopen, expiry and quit may overlap: whatever the order, every saved session is
+// ended exactly once and none stays current.
+func TestBrowserSessionLifecycle_ConcurrentTransitions(t *testing.T) {
+	ctx := testContext()
+	f := newLifecycleFixture(t)
+	var mu sync.Mutex
+	saved, ended := map[entity.SessionID]int{}, map[entity.SessionID]int{}
+	sealed := portmocks.NewMockSealedSnapshot(t)
+	sealed.EXPECT().Flush(mock.Anything).Return(nil).Maybe()
+	f.snapshots.EXPECT().Seal(mock.Anything).Return(sealed).Maybe()
+	f.snapshots.EXPECT().Unseal().Maybe()
+	f.snapshots.EXPECT().SetReady(mock.Anything).Maybe()
+	f.journal.EXPECT().Starting(mock.Anything, mock.Anything).Maybe()
+	f.journal.EXPECT().Started(mock.Anything, mock.Anything).Maybe()
+	f.journal.EXPECT().Ended(mock.Anything, mock.Anything).Maybe()
+	f.repo.EXPECT().Save(mock.Anything, mock.Anything).RunAndReturn(func(_ context.Context, s *entity.Session) error {
+		mu.Lock()
+		defer mu.Unlock()
+		saved[s.ID]++
+		return nil
+	})
+	f.repo.EXPECT().MarkEnded(mock.Anything, mock.Anything, mock.Anything).
+		RunAndReturn(func(_ context.Context, id entity.SessionID, _ time.Time) error {
+			mu.Lock()
+			defer mu.Unlock()
+			ended[id]++
+			return nil
+		})
+
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			for range 50 {
+				f.uc.Retire()
+				_ = f.uc.Settle(ctx)
+				f.uc.Resume()
+				_ = f.uc.CurrentSessionID()
+				_ = f.uc.Activate(ctx)
+			}
+		})
+	}
+	wg.Go(func() { _ = f.uc.Close(ctx) })
+	wg.Wait()
+	require.NoError(t, f.uc.Close(ctx))
+
+	require.Empty(t, f.uc.CurrentSessionID())
+	require.Equal(t, saved, ended)
+	for id, n := range ended {
+		require.Equal(t, 1, n, "session %s", id)
+	}
+}

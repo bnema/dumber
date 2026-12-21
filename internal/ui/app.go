@@ -1903,8 +1903,8 @@ func (a *App) initSnapshotService(ctx context.Context) {
 	a.snapshotService.Start(ctx)
 
 	// Set up callback for main.go to notify when session is persisted
-	a.deps.OnSessionPersisted = func() {
-		a.snapshotService.SetReady()
+	a.deps.OnSessionPersisted = func(id entity.SessionID) {
+		a.snapshotService.SetReady(id)
 	}
 
 	log.Debug().Int("interval_ms", intervalMs).Msg("snapshot service started")
@@ -1937,10 +1937,10 @@ func (a *App) initUpdateCoordinator(ctx context.Context) {
 
 // GetSessionID implements port.WindowStateProvider.
 func (a *App) GetSessionID() entity.SessionID {
-	if a.deps == nil {
+	if a.deps == nil || a.deps.CurrentSession == nil {
 		return ""
 	}
-	return a.deps.CurrentSessionID
+	return a.deps.CurrentSession.CurrentSessionID()
 }
 
 type windowSnapshotCapture struct {

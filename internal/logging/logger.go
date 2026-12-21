@@ -71,12 +71,19 @@ func New(cfg Config) zerolog.Logger {
 // LogDir must exist before calling this function (handled by config.EnsureDirectories).
 // Returns the logger and a cleanup function to close the file.
 func NewWithFile(cfg Config, fileCfg FileConfig) (zerolog.Logger, func(), error) {
-	const (
-		logDirPerm  = 0o700
-		logFilePerm = 0o600
-	)
+	logger, file, err := NewWithSessionFile(cfg, fileCfg)
+	if err != nil {
+		return zerolog.Logger{}, nil, err
+	}
+	return logger, func() { _ = file.Close() }, nil
+}
+
+// NewWithSessionFile is NewWithFile for a process that may serve several sessions:
+// the returned file can move to another session's log while the logger, and every
+// copy of it held by a context, stays valid.
+func NewWithSessionFile(cfg Config, fileCfg FileConfig) (zerolog.Logger, *SessionFile, error) {
 	var writers []io.Writer
-	cleanup := func() {}
+	var sessionFile *SessionFile
 
 	// Stderr output (only if enabled)
 	if fileCfg.WriteToStderr {
@@ -98,28 +105,12 @@ func NewWithFile(cfg Config, fileCfg FileConfig) (zerolog.Logger, func(), error)
 
 	// Session file output (JSON format for parsing)
 	if fileCfg.Enabled && fileCfg.LogDir != "" && fileCfg.SessionID != "" {
-		// Ensure log directory exists (LogDir is from config, may not have logs subdir).
-		// Session logs may contain browsing metadata, so keep them user-private.
-		if err := os.MkdirAll(fileCfg.LogDir, logDirPerm); err != nil {
-			return zerolog.Logger{}, nil, err
-		}
-		if err := os.Chmod(fileCfg.LogDir, logDirPerm); err != nil {
-			return zerolog.Logger{}, nil, err
-		}
-
-		filename := filepath.Join(fileCfg.LogDir, SessionFilename(fileCfg.SessionID))
-		file, err := os.OpenFile(filename, os.O_CREATE|os.O_APPEND|os.O_WRONLY, logFilePerm)
+		file, err := openSessionFile(fileCfg.LogDir, fileCfg.SessionID)
 		if err != nil {
 			return zerolog.Logger{}, nil, err
 		}
-		if err := file.Chmod(logFilePerm); err != nil {
-			_ = file.Close()
-			return zerolog.Logger{}, nil, err
-		}
-
-		sessionWriter := newSessionFileWriter(file)
-		writers = append(writers, sessionWriter)
-		cleanup = func() { _ = sessionWriter.Close() }
+		sessionFile = &SessionFile{dir: fileCfg.LogDir, file: file}
+		writers = append(writers, sessionFile)
 	}
 
 	// Fallback to discard if no writers configured
@@ -133,20 +124,69 @@ func NewWithFile(cfg Config, fileCfg FileConfig) (zerolog.Logger, func(), error)
 		With().
 		Timestamp()
 
-	return ctx.Logger(), cleanup, nil
+	return ctx.Logger(), sessionFile, nil
 }
 
-type sessionFileWriter struct {
+const (
+	logDirPerm  = 0o700
+	logFilePerm = 0o600
+)
+
+func openSessionFile(dir, sessionID string) (*os.File, error) {
+	// Ensure log directory exists (LogDir is from config, may not have logs subdir).
+	// Session logs may contain browsing metadata, so keep them user-private.
+	if err := os.MkdirAll(dir, logDirPerm); err != nil {
+		return nil, err
+	}
+	if err := os.Chmod(dir, logDirPerm); err != nil {
+		return nil, err
+	}
+	file, err := os.OpenFile(filepath.Join(dir, SessionFilename(sessionID)), os.O_CREATE|os.O_APPEND|os.O_WRONLY, logFilePerm)
+	if err != nil {
+		return nil, err
+	}
+	if err := file.Chmod(logFilePerm); err != nil {
+		_ = file.Close()
+		return nil, err
+	}
+	return file, nil
+}
+
+// SessionFile is the log file of the current session. A nil SessionFile means
+// file logging is disabled.
+type SessionFile struct {
 	mu     sync.Mutex
+	dir    string
 	file   *os.File
 	closed bool
 }
 
-func newSessionFileWriter(file *os.File) *sessionFileWriter {
-	return &sessionFileWriter{file: file}
+// Rotate sends later log lines to the session's own file. On error the lines keep
+// going to the previous file.
+func (w *SessionFile) Rotate(sessionID string) error {
+	if w == nil {
+		return nil
+	}
+	next, err := openSessionFile(w.dir, sessionID)
+	if err != nil {
+		return err
+	}
+	w.mu.Lock()
+	previous := w.file
+	if w.closed {
+		previous = next
+	} else {
+		w.file = next
+	}
+	w.mu.Unlock()
+	if previous == nil {
+		return nil
+	}
+	return previous.Close()
 }
 
-func (w *sessionFileWriter) Write(p []byte) (int, error) {
+// Write implements io.Writer.
+func (w *SessionFile) Write(p []byte) (int, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 
@@ -164,7 +204,11 @@ func (w *sessionFileWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
-func (w *sessionFileWriter) Close() error {
+// Close closes the file; later lines are dropped.
+func (w *SessionFile) Close() error {
+	if w == nil {
+		return nil
+	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
 

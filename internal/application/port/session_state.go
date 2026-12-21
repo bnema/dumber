@@ -27,9 +27,10 @@ type SnapshotService interface {
 	Start(ctx context.Context)
 	// Stop stops the service and saves the final state.
 	Stop(ctx context.Context) error
-	// SetReady marks the service as ready to save snapshots.
-	// Call this after the session has been persisted to the database.
-	SetReady()
+	// SetReady marks the service as ready to save snapshots of the session.
+	// Call this after the session has been persisted to the database. It is
+	// ignored when that session is no longer the current one.
+	SetReady(id entity.SessionID)
 	// MarkDirty signals that session state has changed and should be saved.
 	MarkDirty()
 	// SaveNow forces an immediate save (e.g. for shutdown).

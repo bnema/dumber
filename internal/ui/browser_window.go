@@ -252,7 +252,7 @@ func (bw *browserWindow) initSessionManager(ctx context.Context, a *App) {
 	bw.sessionManager = component.NewSessionManager(ctx, component.SessionManagerConfig{
 		ListSessionsUC:  listSessionsUC,
 		DeleteSessionUC: deleteSessionUC,
-		CurrentSession:  a.deps.CurrentSessionID,
+		CurrentSession:  a.GetSessionID,
 		Style:           runtimeCfg.Omnibox.Style,
 		UIScale:         runtimeCfg.DefaultUIScale,
 		OnClose: func() {

@@ -186,11 +186,14 @@ func TestService_SetReady_SavesPendingDirtySnapshot(t *testing.T) {
 		})
 
 	uc := usecase.NewSnapshotSessionUseCase(repo)
-	svc := NewService(uc, newWindowStateProvider(t, "20260207_120000_ready_flush", nil, 0), 1)
+	provider := mocks.NewMockWindowStateProvider(t)
+	provider.EXPECT().GetSessionID().Return("20260207_120000_ready_flush").Twice()
+	provider.EXPECT().GetWindowSnapshotState().Return(nil, 0).Once()
+	svc := NewService(uc, provider, 1)
 	svc.Start(context.Background())
 	svc.dirty = true
 
-	svc.SetReady()
+	svc.SetReady("20260207_120000_ready_flush")
 
 	select {
 	case <-saved:

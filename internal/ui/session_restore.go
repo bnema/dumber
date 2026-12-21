@@ -17,7 +17,7 @@ func (a *App) restoreSessionInNewWindows(ctx context.Context, id entity.SessionI
 		return fmt.Errorf("session restoration unavailable")
 	}
 	uc := usecase.NewRestoreSessionUseCase(a.deps.SessionStateRepo, a.deps.SessionRepo)
-	output, err := uc.ExecuteImport(ctx, usecase.RestoreInput{SessionID: id}, a.deps.CurrentSessionID)
+	output, err := uc.ExecuteImport(ctx, usecase.RestoreInput{SessionID: id}, a.GetSessionID())
 	if err != nil {
 		return err
 	}
