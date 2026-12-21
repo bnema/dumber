@@ -271,3 +271,26 @@ func TestTabCoordinator_SwitchByIndexCreatingMissingURLError(t *testing.T) {
 	// Tab count should remain 1.
 	assert.Equal(t, 1, targetTabs.Count(), "tab count should remain 1 after error")
 }
+
+func TestTabCoordinator_LastTabClosingNeedsAClosingTab(t *testing.T) {
+	ctx := context.Background()
+	tabs := entity.NewTabList()
+	tabs.Add(entity.NewTab("tab", "ws", entity.NewPane("pane")))
+	coord := NewTabCoordinator(ctx, TabCoordinatorConfig{TabsUC: usecase.NewManageTabsUseCase(counterIDGen(), nil)})
+	var closing []int
+	coord.SetOnLastTabClosing(func(target TabTarget) { closing = append(closing, target.Tabs.Count()) })
+
+	tabs.ActiveTabID = "stale"
+	_ = coord.Close(ctx, TabTarget{Tabs: tabs})
+	if len(closing) != 0 || tabs.Count() != 1 {
+		t.Fatalf("stale active tab: notified %v with %d tabs left, want no notification and 1 tab", closing, tabs.Count())
+	}
+
+	tabs.SetActive("tab")
+	if err := coord.Close(ctx, TabTarget{Tabs: tabs}); err != nil {
+		t.Fatal(err)
+	}
+	if len(closing) != 1 || closing[0] != 1 {
+		t.Fatalf("notifications = %v, want one while the tab still exists", closing)
+	}
+}

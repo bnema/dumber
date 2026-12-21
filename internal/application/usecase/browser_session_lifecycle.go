@@ -3,6 +3,7 @@ package usecase
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"time"
 
@@ -59,6 +60,7 @@ type managedSession struct {
 	beginErr error
 	lease    *BrowserSessionLease
 	flushed  bool
+	ended    bool
 	recorded bool
 }
 
@@ -214,7 +216,7 @@ func (uc *BrowserSessionLifecycleUseCase) Activate(ctx context.Context) error {
 }
 
 // Settle writes the final snapshot of each retired session and ends it. A session
-// that could not be ended is tried again by the next Activate, Settle or Close.
+// that could not be saved or ended is tried again by the next Activate, Settle or Close.
 func (uc *BrowserSessionLifecycleUseCase) Settle(ctx context.Context) error {
 	if err := uc.acquireWork(ctx); err != nil {
 		return err
@@ -305,21 +307,40 @@ func (uc *BrowserSessionLifecycleUseCase) begin(ctx context.Context, s *managedS
 }
 
 // end records a session that never reached the store first, so a very short run
-// still appears in the history.
+// still appears in the history. After an error it can be called again: it holds the
+// only copy of the final snapshot, and repeats only the steps that failed.
 func (uc *BrowserSessionLifecycleUseCase) end(ctx context.Context, s *managedSession) error {
-	if uc.begin(ctx, s) == nil && s.sealed != nil && !s.flushed {
-		if err := s.sealed.Flush(ctx); err != nil {
-			logging.FromContext(ctx).Error().Err(err).
-				Str("session_id", string(s.session.ID)).Msg("failed to save final session snapshot")
-		} else {
-			s.flushed = true
-		}
+	var flushErr error
+	if uc.begin(ctx, s) == nil {
+		flushErr = flushSealed(ctx, s)
 	}
-	err := uc.lifetime.End(ctx, s.session.ID, s.lease, s.endedAt)
-	s.lease = nil
+	var endErr error
+	if !s.ended {
+		endErr = uc.lifetime.End(ctx, s.session.ID, s.lease, s.endedAt)
+		s.lease = nil
+		s.ended = endErr == nil
+	}
 	if !s.recorded {
 		s.recorded = true
 		uc.journal.Ended(ctx, s.session)
 	}
-	return err
+	return errors.Join(flushErr, endErr)
+}
+
+func flushSealed(ctx context.Context, s *managedSession) error {
+	if s.sealed == nil || s.flushed {
+		return nil
+	}
+	err := s.sealed.Flush(ctx)
+	if errors.Is(err, port.ErrSnapshotUnavailable) {
+		// Nothing was captured: the last regular snapshot stays the final one.
+		logging.FromContext(ctx).Error().Err(err).
+			Str("session_id", string(s.session.ID)).Msg("final session snapshot lost")
+		err = nil
+	}
+	if err != nil {
+		return fmt.Errorf("save final session snapshot: %w", err)
+	}
+	s.flushed = true
+	return nil
 }

@@ -2,6 +2,7 @@ package port
 
 import (
 	"context"
+	"errors"
 
 	"bnema.dev/dumber/internal/domain/entity"
 )
@@ -47,9 +48,14 @@ type SessionSnapshots interface {
 	SetReady(id entity.SessionID)
 }
 
+// ErrSnapshotUnavailable means the final state of a session could not be captured.
+// Trying to write it again cannot succeed.
+var ErrSnapshotUnavailable = errors.New("window state unavailable for the final session snapshot")
+
 // SealedSnapshot is the final state of a session that no longer has windows.
 type SealedSnapshot interface {
 	// Flush writes the captured state, if any. It must not run on the UI thread.
+	// After an error other than ErrSnapshotUnavailable it can be called again.
 	Flush(ctx context.Context) error
 }
 

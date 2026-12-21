@@ -150,8 +150,9 @@ func (c *TabCoordinator) notifyStateChanged() {
 	}
 }
 
-func (c *TabCoordinator) notifyLastTabClosing(target TabTarget) {
-	if c.onLastTabClosing != nil && target.Tabs.Count() == 1 {
+// notifyLastTabClosing ignores a stale active ID (nil closing): no tab closes then.
+func (c *TabCoordinator) notifyLastTabClosing(target TabTarget, closing *entity.Tab) {
+	if c.onLastTabClosing != nil && closing != nil && target.Tabs.Count() == 1 {
 		c.onLastTabClosing(target)
 	}
 }
@@ -256,7 +257,7 @@ func (c *TabCoordinator) Close(ctx context.Context, target TabTarget) error {
 	}
 
 	closedTab := target.Tabs.Find(activeID)
-	c.notifyLastTabClosing(target)
+	c.notifyLastTabClosing(target, closedTab)
 	wasLast, err := c.tabsUC.Close(ctx, target.Tabs, activeID)
 	if err != nil {
 		log.Error().Err(err).Msg("failed to close tab")

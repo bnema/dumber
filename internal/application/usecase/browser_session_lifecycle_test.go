@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 
+	"bnema.dev/dumber/internal/application/port"
 	portmocks "bnema.dev/dumber/internal/application/port/mocks"
 	"bnema.dev/dumber/internal/application/usecase"
 	"bnema.dev/dumber/internal/domain/entity"
@@ -184,11 +185,29 @@ func TestBrowserSessionLifecycle_FailedFlushStillEndsSession(t *testing.T) {
 	f := newLifecycleFixture(t)
 	f.expectBegin("s1")
 	sealed := portmocks.NewMockSealedSnapshot(t)
-	sealed.EXPECT().Flush(ctx).Return(errors.New("disk full")).Once()
+	busy := errors.New("database is locked")
+	sealed.EXPECT().Flush(mock.Anything).Return(busy).Once()
+	f.snapshots.EXPECT().Seal(entity.SessionID("s1")).Return(sealed).Once()
+	f.uc.Retire()
+	f.expectEnd("s1") // Once: the retry below must not end it again.
+	require.ErrorIs(t, f.uc.Settle(ctx), busy)
+
+	sealed.EXPECT().Flush(mock.Anything).Return(nil).Once()
+	require.NoError(t, f.uc.AwaitSettled(ctx), "the final state is kept for a later try")
+	require.NoError(t, f.uc.Close(ctx))
+}
+
+func TestBrowserSessionLifecycle_UnavailableSnapshotIsNotRetried(t *testing.T) {
+	ctx := testContext()
+	f := newLifecycleFixture(t)
+	f.expectBegin("s1")
+	sealed := portmocks.NewMockSealedSnapshot(t)
+	sealed.EXPECT().Flush(ctx).Return(port.ErrSnapshotUnavailable).Once()
 	f.snapshots.EXPECT().Seal(entity.SessionID("s1")).Return(sealed).Once()
 	f.uc.Retire()
 	f.expectEnd("s1")
 	require.NoError(t, f.uc.Settle(ctx))
+	require.NoError(t, f.uc.Close(ctx))
 }
 
 // Reopen, expiry and quit may overlap: whatever the order, every saved session is

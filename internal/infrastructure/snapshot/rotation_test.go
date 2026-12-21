@@ -6,6 +6,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"bnema.dev/dumber/internal/application/port"
 	"bnema.dev/dumber/internal/application/port/mocks"
 	"bnema.dev/dumber/internal/application/usecase"
 	"bnema.dev/dumber/internal/domain/entity"
@@ -147,5 +148,5 @@ func TestSeal_ReportsUnavailableWindows(t *testing.T) {
 	provider.EXPECT().GetWindowSnapshotState().Return(nil, -1).Once()
 	svc := NewService(usecase.NewSnapshotSessionUseCase(repomocks.NewMockSessionStateRepository(t)), provider, 5000)
 	svc.dirty = true
-	require.ErrorIs(t, svc.Seal("old").Flush(t.Context()), errCaptureUnavailable)
+	require.ErrorIs(t, svc.Seal("old").Flush(t.Context()), port.ErrSnapshotUnavailable)
 }

@@ -24,8 +24,6 @@ const (
 // Compile-time interface check.
 var _ port.SnapshotService = (*Service)(nil)
 
-var errCaptureUnavailable = errors.New("window state unavailable for the final session snapshot")
-
 // Compile-time drain boundary check.
 var _ port.PersistenceDrain = (*Service)(nil)
 
@@ -152,7 +150,7 @@ func (s *Service) Seal(id entity.SessionID) port.SealedSnapshot {
 	}
 	input, ok := s.capture(id)
 	if !ok {
-		return &sealedSnapshot{service: s, err: errCaptureUnavailable}
+		return &sealedSnapshot{service: s, err: port.ErrSnapshotUnavailable}
 	}
 	return &sealedSnapshot{service: s, input: &input}
 }
