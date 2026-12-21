@@ -330,3 +330,37 @@ func TestSeal_CaptureThatMissedTheWindowsWritesNothing(t *testing.T) {
 		require.Empty(t, f.writes)
 	})
 }
+
+// The newest save still waits for the UI thread and uses up the wait. The state of the
+// older one, whose write fails, must still be written.
+func TestSeal_FallsBackToAnOlderRunningSave(t *testing.T) {
+	for range 20 { // Both saves can be ready at once, and select then picks at random.
+		synctest.Test(t, func(t *testing.T) {
+			f := newRotationFixture(t)
+			f.svc.SetReady("old")
+			writing, resumeWrite := make(chan struct{}), make(chan struct{})
+			f.onWrite = func() { close(writing); <-resumeWrite }
+			f.failWrite = errors.New("disk I/O error")
+			f.svc.MarkDirty()
+			<-writing
+
+			waiting, resumeCapture := make(chan struct{}), make(chan struct{})
+			f.onCapture = func() { close(waiting); <-resumeCapture }
+			f.svc.MarkDirty()
+			<-waiting
+
+			f.tab = ""
+			sealed := f.svc.Seal("old")
+			require.NoError(t, f.svc.Stop(t.Context()))
+			flushed := make(chan error, 1)
+			go func() { flushed <- sealed.Flush(t.Context()) }()
+			time.Sleep(2 * runningCaptureWait)
+			close(resumeWrite)
+			require.NoError(t, <-flushed)
+			require.Equal(t, []string{"old:closing"}, f.writes)
+			close(resumeCapture)
+			synctest.Wait()
+			require.Len(t, f.writes, 1)
+		})
+	}
+}

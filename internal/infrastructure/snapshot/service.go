@@ -217,7 +217,12 @@ func (f *sealedSnapshot) flushRunning(ctx context.Context) error {
 		select {
 		case <-save.captured:
 		case <-waitCtx.Done():
-			continue
+			// A newer save may have used up the wait: this one can still be ready.
+			select {
+			case <-save.captured:
+			default:
+				continue
+			}
 		}
 		if !hasTabs(save.input) {
 			continue
