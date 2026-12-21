@@ -964,26 +964,43 @@ func handleAutoRestore(
 
 func setupSignalHandler(ctx context.Context, app *ui.App) {
 	log := logging.FromContext(ctx)
-	sigCh := make(chan os.Signal, 2)
-	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
+	// SIGHUP has its own channel: signal.Notify drops signals when a channel is
+	// full, so a burst of them must not take the place of a SIGTERM.
+	terminate := make(chan os.Signal, 2)
+	hangup := make(chan os.Signal, 1)
+	signal.Notify(terminate, os.Interrupt, syscall.SIGTERM)
 	// Closing the launching terminal quits gracefully too, unless the process
 	// was started with SIGHUP ignored (nohup).
 	if !signal.Ignored(syscall.SIGHUP) {
-		signal.Notify(sigCh, syscall.SIGHUP)
+		signal.Notify(hangup, syscall.SIGHUP)
 	}
-	go func() {
-		sig := <-sigCh
-		log.Info().Str("signal", sig.String()).Msg("received interrupt, quitting gracefully")
-		app.Quit()
+	go handleTermination(terminate, hangup,
+		func(sig os.Signal) {
+			log.Info().Str("signal", sig.String()).Msg("received interrupt, quitting gracefully")
+			app.Quit()
+		},
+		func(sig os.Signal) {
+			log.Warn().Str("signal", sig.String()).Msg("received second interrupt, forcing exit")
+			signal.Stop(terminate)
+			os.Exit(1)
+		},
+	)
+}
 
-		// Second signal: force exit. Keep listening so a second Ctrl+C
-		// doesn't go to the default handler (immediate process kill)
-		// before GTK shutdown + CEF cleanup can finish.
-		sig = <-sigCh
-		log.Warn().Str("signal", sig.String()).Msg("received second interrupt, forcing exit")
-		signal.Stop(sigCh)
-		os.Exit(1)
-	}()
+// handleTermination calls quit on the first signal, then force on the next one
+// from terminate. A hangup can start the quit but never force it: closing a
+// terminal under an interactive shell delivers SIGHUP twice.
+//
+// It keeps listening after quit so a second Ctrl+C doesn't go to the default
+// handler (immediate process kill) before GTK shutdown + CEF cleanup can finish.
+func handleTermination(terminate, hangup <-chan os.Signal, quit, force func(os.Signal)) {
+	select {
+	case sig := <-terminate:
+		quit(sig)
+	case sig := <-hangup:
+		quit(sig)
+	}
+	force(<-terminate)
 }
 
 // repositories groups infrastructure layer repository implementations.

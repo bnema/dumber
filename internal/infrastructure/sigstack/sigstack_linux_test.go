@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/signal"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -142,8 +143,13 @@ func TestSnapshotRestoresReplacedHandler(t *testing.T) {
 	if err := unix.Kill(os.Getpid(), unix.SIGUSR2); err != nil {
 		t.Fatalf("kill: %v", err)
 	}
-	if got := <-ch; got != unix.SIGUSR2 {
-		t.Fatalf("received %v, want SIGUSR2", got)
+	select {
+	case got := <-ch:
+		if got != unix.SIGUSR2 {
+			t.Fatalf("received %v, want SIGUSR2", got)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("SIGUSR2 not received after restore")
 	}
 }
 

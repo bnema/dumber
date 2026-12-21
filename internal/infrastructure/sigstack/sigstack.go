@@ -63,7 +63,7 @@ func Log(logger *zerolog.Logger, source string, res Result, level zerolog.Level,
 			Msg(source + ": repaired signal handler missing SA_ONSTACK")
 	}
 	for _, err := range res.Errors {
-		logger.Warn().Str("source", source).Err(err).Msg(source + ": signal handler SA_ONSTACK audit failed")
+		logger.Warn().Str("source", source).Err(err).Msg(source + ": signal handler repair or restore failed")
 	}
 	if debugWhenClean && len(res.Repaired) == 0 && len(res.Errors) == 0 {
 		logger.Debug().Str("source", source).Msg(source + ": all signal handlers already use SA_ONSTACK")
