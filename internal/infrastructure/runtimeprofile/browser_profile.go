@@ -51,10 +51,18 @@ func (p Profile) WithEphemeralBrowserProfile(runtimeBase string) (Profile, error
 	key := "ephemeral-" + hex.EncodeToString(nonce[:])
 	p.InstanceRoot = filepath.Join(runtimeBase, "dumber", key)
 	p.InstanceAppIDSuffix = key
+	p.Ephemeral = true
 	p.IPC.RuntimeDir = p.InstanceRoot
 	p.IPC.BrowserLaunchSocket = filepath.Join(p.IPC.RuntimeDir, browserLaunchSocketName)
 	if len(p.IPC.BrowserLaunchSocket) >= devIPCSocketPathLimit {
 		return Profile{}, fmt.Errorf("ephemeral profile socket path too long")
 	}
 	return p, nil
+}
+
+// AllowsIdleRuntime reports whether the process may outlive its last window.
+// Only CEF keeps a warm runtime. An ephemeral profile never does: no later
+// launch can reach it, and lingering would delay the deletion of its data.
+func (p Profile) AllowsIdleRuntime() bool {
+	return p.Engine == engineCEF && !p.Ephemeral
 }

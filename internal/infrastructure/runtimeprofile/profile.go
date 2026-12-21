@@ -70,11 +70,13 @@ type IPCPaths struct {
 type Profile struct {
 	InstanceRoot        string
 	InstanceAppIDSuffix string
-	Mode                Mode
-	Engine              string
-	Shared              SharedPaths
-	EnginePaths         EnginePaths
-	IPC                 IPCPaths
+	// Ephemeral marks a temporary profile that is deleted when its host exits.
+	Ephemeral   bool
+	Mode        Mode
+	Engine      string
+	Shared      SharedPaths
+	EnginePaths EnginePaths
+	IPC         IPCPaths
 }
 
 // Resolve builds a runtime profile from pure inputs.

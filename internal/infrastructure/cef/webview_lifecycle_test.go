@@ -64,8 +64,10 @@ func (assertAnError) Error() string { return "attach failed" }
 type stubBrowserHost struct {
 	purecef.BrowserHost
 	closeBrowserCalled bool
+	closeBrowserCalls  int
 }
 
 func (s *stubBrowserHost) CloseBrowser(int32) {
 	s.closeBrowserCalled = true
+	s.closeBrowserCalls++
 }

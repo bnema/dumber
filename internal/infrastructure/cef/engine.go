@@ -232,10 +232,14 @@ func (e *Engine) unbindBrowserWebView(browserID int32, wv *WebView) {
 
 // unregisterWebView removes a webview from the active tracking map.
 // If the count reaches 0 and a shutdown is in progress, it signals shutdownNotify.
+// The counts only change for a view that is still registered.
 func (e *Engine) unregisterWebView(wv *WebView, browserID int32) {
-	e.activeWebViews.Delete(wv.id)
 	e.unbindBrowserWebView(browserID, wv)
 	e.activity.DropBrowser(browserID)
+	if _, registered := e.activeWebViews.LoadAndDelete(wv.id); !registered {
+		return
+	}
+	e.activity.NoteViewUnregistered()
 	if e.activeCount.Add(-1) == 0 && e.shutdownNotify != nil {
 		select {
 		case e.shutdownNotify <- struct{}{}:

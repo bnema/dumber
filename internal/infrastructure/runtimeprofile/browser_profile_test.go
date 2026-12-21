@@ -40,3 +40,20 @@ func TestWithEphemeralBrowserProfileCreatesUniqueRoots(t *testing.T) {
 	require.NotEqual(t, first.InstanceRoot, second.InstanceRoot)
 	require.Equal(t, filepath.Join(first.InstanceRoot, "cef"), first.CEFUserDataDir())
 }
+
+func TestAllowsIdleRuntime(t *testing.T) {
+	base := testCEFProfile(t)
+	require.True(t, base.AllowsIdleRuntime())
+
+	named, err := base.WithBrowserProfile("work", "/tmp/dumber-idle-test")
+	require.NoError(t, err)
+	require.True(t, named.AllowsIdleRuntime())
+
+	ephemeral, err := base.WithEphemeralBrowserProfile("/tmp/dumber-idle-test")
+	require.NoError(t, err)
+	require.False(t, ephemeral.AllowsIdleRuntime())
+
+	webkit := base
+	webkit.Engine = "webkit"
+	require.False(t, webkit.AllowsIdleRuntime())
+}
