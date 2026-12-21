@@ -473,8 +473,8 @@ func runGUIWithProfile(cfg *config.Config, timing startupTiming, profile runtime
 		log.Error().Err(err).Msg("failed to create application")
 		return 1
 	}
-	// Latch the bounded-residency timeout once at startup (CEF only).
-	ui.LatchResidencyTimeoutForApp(app, cfg.Engine.CEF.IdleRuntimeTimeoutMs, cfg.Engine.ResolveEngineType() == config.EngineTypeCEF)
+	// Latch the bounded-residency timeout once at startup.
+	ui.LatchResidencyTimeoutForApp(app, cfg.Engine.CEF.IdleRuntimeTimeoutMs, initResult.RuntimeProfile.AllowsIdleRuntime())
 	setAlreadyRunningRelaunchHandler(engine, app, ctx, log)
 	timer.Mark("ui_deps")
 	timer.Log(ctx)

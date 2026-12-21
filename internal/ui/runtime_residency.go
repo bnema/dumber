@@ -412,10 +412,11 @@ func (c *ResidencyController) cancelGLibTimeout() {
 }
 
 // LatchResidencyTimeoutForApp latches the bounded-residency timeout once at
-// startup. Only CEF uses it, and only when nonzero; later config changes
-// are restart-required instead of partially hot-applied.
-func LatchResidencyTimeoutForApp(app *App, timeoutMs int, isCEF bool) {
-	if app == nil || !isCEF {
+// startup. allowed is false when the runtime profile must exit with its last
+// window; later config changes are restart-required instead of partially
+// hot-applied.
+func LatchResidencyTimeoutForApp(app *App, timeoutMs int, allowed bool) {
+	if app == nil || !allowed {
 		return
 	}
 	app.SetResidencyTimeout(ResidencyTimeoutFromMillis(timeoutMs))
