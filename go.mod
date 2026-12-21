@@ -3,9 +3,9 @@ module bnema.dev/dumber
 go 1.27.4
 
 require (
-	bnema.dev/purego v0.13.0-bnema.4
+	bnema.dev/purego v0.13.0-bnema.5
 	bnema.dev/purego-cef v0.16.0
-	bnema.dev/purego-cef2gtk v0.12.1
+	bnema.dev/purego-cef2gtk v0.12.2
 	bnema.dev/purego-pipewire v0.6.0
 	bnema.dev/purego-sqlite v0.3.0
 	bnema.dev/purego-webp v0.3.0
