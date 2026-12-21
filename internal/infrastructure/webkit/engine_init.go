@@ -16,11 +16,16 @@ import (
 	"bnema.dev/dumber/internal/logging"
 	"bnema.dev/dumber/internal/ui/theme"
 	"bnema.dev/puregotk/v4/gdk"
+	"bnema.dev/puregotk/v4/webkit"
 	"github.com/rs/zerolog"
 )
 
+// ensureWebKitTypesRegistered is replaced in tests.
+var ensureWebKitTypesRegistered = webkit.EnsureTypesRegistered
+
 // NewEngine creates and initializes all WebKit engine components.
 // It absorbs the initialization logic previously found in bootstrap.BuildWebKitStack.
+// Call it on the GTK thread.
 func NewEngine(
 	ctx context.Context,
 	cfg *config.Config,
@@ -41,6 +46,10 @@ func NewEngine(
 
 	// --- Configure rendering environment (must be before GTK/WebKit init) ---
 	engineConfigureRenderingEnvironment(ctx, cfg, wkCfg, &perfSettings, logger)
+
+	// Loads WebKitGTK, so it must follow the environment setup and precede any
+	// other WebKit call. Only this engine needs the types: CEF never loads them.
+	ensureWebKitTypesRegistered()
 
 	// --- Build webKitContextOptions from opts + wkCfg + perfSettings ---
 	wkOpts := engineBuildContextOptions(opts, profile, wkCfg, &perfSettings)
