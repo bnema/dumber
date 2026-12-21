@@ -21,6 +21,7 @@ import (
 	"bnema.dev/dumber/internal/infrastructure/desktop"
 	"bnema.dev/dumber/internal/infrastructure/webutil"
 	"bnema.dev/dumber/internal/logging"
+	"bnema.dev/dumber/internal/shared/asynccallback"
 	"bnema.dev/puregotk/v4/gdk"
 	"bnema.dev/puregotk/v4/gio"
 	"bnema.dev/puregotk/v4/glib"
@@ -545,7 +546,7 @@ func (wv *WebView) connectLoadFailedSignal() {
 }
 
 func (wv *WebView) connectWebProcessResponsiveSignal() {
-	responsiveCb := func() {
+	responsiveCb := func(_ gobject.Object, _ *gobject.ParamSpec) {
 		responsive := wv.inner.GetPropertyIsWebProcessResponsive()
 		event := wv.logger.With().
 			Uint64("id", uint64(wv.id)).
@@ -558,11 +559,7 @@ func (wv *WebView) connectWebProcessResponsiveSignal() {
 		}
 		event.Warn().Msg("web process became unresponsive")
 	}
-	sigID := gobject.SignalConnect(
-		wv.inner.GoPointer(),
-		"notify::is-web-process-responsive",
-		glib.NewCallback(&responsiveCb),
-	)
+	sigID := wv.inner.ConnectNotifyWithDetail("is-web-process-responsive", &responsiveCb)
 	wv.signalIDs = append(wv.signalIDs, uintptr(sigID))
 }
 
@@ -696,7 +693,7 @@ func (wv *WebView) connectReadyToShowSignal() {
 }
 
 func (wv *WebView) connectTitleSignal() {
-	titleCb := func() {
+	titleCb := func(_ gobject.Object, _ *gobject.ParamSpec) {
 		title := wv.inner.GetTitle()
 		wv.mu.Lock()
 		wv.title = title
@@ -706,12 +703,12 @@ func (wv *WebView) connectTitleSignal() {
 			wv.OnTitleChanged(title)
 		}
 	}
-	sigID := gobject.SignalConnect(wv.inner.GoPointer(), "notify::title", glib.NewCallback(&titleCb))
+	sigID := wv.inner.ConnectNotifyWithDetail("title", &titleCb)
 	wv.signalIDs = append(wv.signalIDs, uintptr(sigID))
 }
 
 func (wv *WebView) connectURISignal() {
-	uriCb := func() {
+	uriCb := func(_ gobject.Object, _ *gobject.ParamSpec) {
 		uri := wv.inner.GetUri()
 		wv.mu.Lock()
 		oldUri := wv.uri
@@ -722,18 +719,18 @@ func (wv *WebView) connectURISignal() {
 			wv.OnURIChanged(uri)
 		}
 	}
-	sigID := gobject.SignalConnect(wv.inner.GoPointer(), "notify::uri", glib.NewCallback(&uriCb))
+	sigID := wv.inner.ConnectNotifyWithDetail("uri", &uriCb)
 	wv.signalIDs = append(wv.signalIDs, uintptr(sigID))
 }
 
 func (wv *WebView) connectFaviconSignal() {
-	faviconCb := func() {
+	faviconCb := func(_ gobject.Object, _ *gobject.ParamSpec) {
 		favicon := wv.inner.GetFavicon()
 		if wv.OnFaviconChanged != nil {
 			wv.OnFaviconChanged(favicon)
 		}
 	}
-	sigID := gobject.SignalConnect(wv.inner.GoPointer(), "notify::favicon", glib.NewCallback(&faviconCb))
+	sigID := wv.inner.ConnectNotifyWithDetail("favicon", &faviconCb)
 	wv.signalIDs = append(wv.signalIDs, uintptr(sigID))
 }
 
@@ -741,7 +738,7 @@ func (wv *WebView) connectFaviconSignal() {
 const progressThrottleInterval = 16 * time.Millisecond
 
 func (wv *WebView) connectProgressSignal() {
-	progressCb := func() {
+	progressCb := func(_ gobject.Object, _ *gobject.ParamSpec) {
 		progress := wv.inner.GetEstimatedLoadProgress()
 
 		// Throttle progress updates to ~60fps (16ms interval)
@@ -763,7 +760,7 @@ func (wv *WebView) connectProgressSignal() {
 			wv.OnProgressChanged(progress)
 		}
 	}
-	sigID := gobject.SignalConnect(wv.inner.GoPointer(), "notify::estimated-load-progress", glib.NewCallback(&progressCb))
+	sigID := wv.inner.ConnectNotifyWithDetail("estimated-load-progress", &progressCb)
 	wv.signalIDs = append(wv.signalIDs, uintptr(sigID))
 }
 
@@ -981,7 +978,7 @@ func (wv *WebView) connectLeaveFullscreenSignal() {
 }
 
 func (wv *WebView) connectAudioStateSignal() {
-	audioCb := func() {
+	audioCb := func(_ gobject.Object, _ *gobject.ParamSpec) {
 		playing := wv.inner.IsPlayingAudio()
 		oldState := wv.isPlayingAudio.Swap(playing)
 		if oldState != playing {
@@ -994,13 +991,13 @@ func (wv *WebView) connectAudioStateSignal() {
 			}
 		}
 	}
-	sigID := gobject.SignalConnect(wv.inner.GoPointer(), "notify::is-playing-audio", glib.NewCallback(&audioCb))
+	sigID := wv.inner.ConnectNotifyWithDetail("is-playing-audio", &audioCb)
 	wv.signalIDs = append(wv.signalIDs, uintptr(sigID))
 }
 
 func (wv *WebView) connectMediaCaptureStateSignals() {
-	connect := func(signal string, readState func() webkit.MediaCaptureState, kind string) {
-		cb := func() {
+	connect := func(property string, readState func() webkit.MediaCaptureState, kind string) {
+		cb := func(_ gobject.Object, _ *gobject.ParamSpec) {
 			state := readState()
 			wv.logger.Debug().
 				Uint64("id", uint64(wv.id)).
@@ -1009,13 +1006,13 @@ func (wv *WebView) connectMediaCaptureStateSignals() {
 				Int("state_code", int(state)).
 				Msg("media capture state changed")
 		}
-		sigID := gobject.SignalConnect(wv.inner.GoPointer(), signal, glib.NewCallback(&cb))
+		sigID := wv.inner.ConnectNotifyWithDetail(property, &cb)
 		wv.signalIDs = append(wv.signalIDs, uintptr(sigID))
 	}
 
-	connect("notify::camera-capture-state", wv.inner.GetCameraCaptureState, "camera")
-	connect("notify::microphone-capture-state", wv.inner.GetMicrophoneCaptureState, "microphone")
-	connect("notify::display-capture-state", wv.inner.GetDisplayCaptureState, "display")
+	connect("camera-capture-state", wv.inner.GetCameraCaptureState, "camera")
+	connect("microphone-capture-state", wv.inner.GetMicrophoneCaptureState, "microphone")
+	connect("display-capture-state", wv.inner.GetDisplayCaptureState, "display")
 }
 
 func mediaCaptureStateString(state webkit.MediaCaptureState) string {
@@ -2307,7 +2304,7 @@ func (wv *WebView) RunJavaScriptInWorld(ctx context.Context, script, worldName s
 
 	log := logging.FromContext(ctx)
 
-	cb := gio.AsyncReadyCallback(func(_ uintptr, resPtr uintptr, _ uintptr) {
+	cb := asynccallback.NewOneShot(func(resPtr uintptr) {
 		if wv.destroyed.Load() {
 			return
 		}
@@ -2375,11 +2372,6 @@ func (wv *WebView) RunJavaScriptInWorld(ctx context.Context, script, worldName s
 		}
 	})
 
-	// prevent callback from being GC'd before it's called
-	wv.mu.Lock()
-	wv.asyncCallbacks = append(wv.asyncCallbacks, cb)
-	wv.mu.Unlock()
-
 	// worldName: nil for main world, &worldName for specific world
 	// sourceUri: nil (not used)
 	var worldNamePtr *string
@@ -2392,7 +2384,7 @@ func (wv *WebView) RunJavaScriptInWorld(ctx context.Context, script, worldName s
 	if inner == nil || wv.destroyed.Load() {
 		return
 	}
-	inner.EvaluateJavascript(script, -1, worldNamePtr, nil, nil, &cb, 0)
+	inner.EvaluateJavascript(script, -1, worldNamePtr, nil, nil, cb, 0)
 }
 
 // AttachFrontend injects scripts/styles and wires the message router once per WebView.

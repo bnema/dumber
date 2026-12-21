@@ -40,9 +40,7 @@ type MessageRouter struct {
 	handlers map[string]handlerEntry
 	baseCtx  context.Context
 
-	mu        sync.RWMutex
-	callbacks []any
-	signals   []uint
+	mu sync.RWMutex
 
 	idMu      sync.Mutex
 	syncedIDs map[WebViewID]bool
@@ -155,7 +153,7 @@ func (r *MessageRouter) SetupMessageHandler(ucm *webkit.UserContentManager, _ st
 		return 0, errors.New("user content manager is nil")
 	}
 
-	log.Debug().Msg("SetupMessageHandler: connecting signal with detail")
+	log.Debug().Msg("SetupMessageHandler: connecting signal")
 
 	// Connect to signal BEFORE registering handler to avoid race conditions
 	// (as recommended by WebKit documentation)
@@ -164,17 +162,11 @@ func (r *MessageRouter) SetupMessageHandler(ucm *webkit.UserContentManager, _ st
 		r.handleScriptMessage(ucm, valuePtr)
 	}
 
-	r.mu.Lock()
-	r.callbacks = append(r.callbacks, cb) // keep callback alive
-	r.mu.Unlock()
-
-	// Connect to "script-message-received::dumber" with handler name as signal detail
-	signalID := ucm.ConnectScriptMessageReceivedWithDetail(MessageHandlerName, &cb)
-	log.Debug().Uint64("signal_id", uint64(signalID)).Str("handler", MessageHandlerName).Msg("signal connected with detail")
-
-	r.mu.Lock()
-	r.signals = append(r.signals, signalID)
-	r.mu.Unlock()
+	// Connect without a signal detail: MessageHandlerName is the only handler
+	// registered on this manager, and this variant shares one callback slot
+	// between all WebViews where the detailed one takes a slot per connection.
+	signalID := ucm.ConnectScriptMessageReceived(&cb)
+	log.Debug().Uint64("signal_id", uint64(signalID)).Str("handler", MessageHandlerName).Msg("signal connected")
 
 	log.Debug().Msg("SetupMessageHandler: registering handler in main world")
 
