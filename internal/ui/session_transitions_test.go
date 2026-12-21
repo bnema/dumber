@@ -179,9 +179,6 @@ func TestSessionTransitions_UnregisteredWindowEndsSession(t *testing.T) {
 	require.Len(t, f.settled, 1)
 }
 
-// With timeout 0 no window transition is reported (the mock has no expectations) and
-// the process quits with its last window. The final save then runs after the window
-// is gone, so a last-tab close leaves no tab for it.
 func TestSessionTransitions_QuitIsReportedWithoutResidency(t *testing.T) {
 	for _, timeout := range []time.Duration{0, time.Minute} {
 		f := newSessionTransitionFixture(t, timeout)
@@ -206,6 +203,19 @@ type rotatingSnapshots struct {
 func (s rotatingSnapshots) Seal(id entity.SessionID) port.SealedSnapshot { return s.rotation.Seal(id) }
 func (s rotatingSnapshots) Unseal()                                      { s.rotation.Unseal() }
 
+// Stop returns at once only when the session is already sealed: before that, it waits
+// for a running save, which may need the calling thread.
+func TestOnShutdown_SealsSessionBeforeStoppingSnapshots(t *testing.T) {
+	f := newSessionTransitionFixture(t, 0)
+	quitting := f.sessions.EXPECT().Quitting(mock.Anything).Once()
+	f.saves.EXPECT().Stop(mock.Anything).Return(nil).Once().NotBefore(quitting)
+	app := &App{deps: f.app.deps, snapshotService: f.saves, cancel: func(error) {}}
+	app.onShutdown(context.Background())
+}
+
+// With timeout 0 no window transition is reported (the mock has no expectations) and
+// the process quits with its last window. The final save then runs after the window
+// is gone, so a last-tab close leaves no tab for it.
 func TestSessionTransitions_DisabledResidencyKeepsExitPath(t *testing.T) {
 	for name, closeWindow := range map[string]func(*testing.T, *sessionTransitionFixture){
 		"window close": func(_ *testing.T, f *sessionTransitionFixture) { f.app.removeBrowserWindow("w1") },

@@ -396,3 +396,34 @@ func TestBrowserSessionLifecycle_HungStoreAtQuitIsBounded(t *testing.T) {
 		require.LessOrEqual(t, time.Since(start), 10*time.Second)
 	})
 }
+
+func TestBrowserSessionLifecycle_SlowDatabaseOpenKeepsSessionSaved(t *testing.T) {
+	for name, reopened := range map[string]bool{"startup": false, "reopen": true} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx := testContext()
+				f := newLifecycleFixture(t)
+				id := entity.SessionID("s1")
+				// Opening the database ignores the context; the write after it does not.
+				slow := func(ctx context.Context, _ *entity.Session) error { time.Sleep(time.Minute); return ctx.Err() }
+				if reopened {
+					// The closed session was never saved: it takes the slow open.
+					f.snapshots.EXPECT().Seal(id).Return(nil).Once()
+					require.True(t, f.uc.Retire())
+					f.snapshots.EXPECT().Unseal().Once()
+					require.True(t, f.uc.Resume())
+					f.expectEnd(id)
+					f.journal.EXPECT().Starting(mock.Anything, sessionWithID(id)).Once()
+					f.repo.EXPECT().Save(mock.Anything, sessionWithID(id)).RunAndReturn(slow).Once()
+					f.journal.EXPECT().Started(mock.Anything, sessionWithID(id)).Once()
+					id = "s2"
+				}
+				f.journal.EXPECT().Starting(mock.Anything, sessionWithID(id)).Once()
+				f.repo.EXPECT().Save(mock.Anything, sessionWithID(id)).RunAndReturn(slow).Once()
+				f.journal.EXPECT().Started(mock.Anything, sessionWithID(id)).Once()
+				f.snapshots.EXPECT().SetReady(id).Once()
+				require.NoError(t, f.uc.Activate(ctx))
+			})
+		})
+	}
+}

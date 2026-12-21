@@ -2,6 +2,7 @@ package snapshot
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -22,8 +23,11 @@ type rotationFixture struct {
 	id        entity.SessionID
 	tab       string
 	onCapture func()
-	onWrite   func()
-	writes    []string
+	// afterCapture runs once the windows were read.
+	afterCapture func()
+	onWrite      func()
+	failWrite    error // returned once, by the next write
+	writes       []string
 }
 
 func newRotationFixture(t *testing.T) *rotationFixture {
@@ -36,7 +40,13 @@ func newRotationFixture(t *testing.T) *rotationFixture {
 			hook()
 		}
 		tabs := entity.NewTabList()
-		tabs.Add(entity.NewTab(entity.TabID(f.tab), "ws", entity.NewPane("pane")))
+		if f.tab != "" {
+			tabs.Add(entity.NewTab(entity.TabID(f.tab), "ws", entity.NewPane("pane")))
+		}
+		if hook := f.afterCapture; hook != nil {
+			f.afterCapture = nil
+			hook()
+		}
 		return []entity.WindowTabListState{{WindowID: "w", Tabs: tabs}}, 0
 	}).Maybe()
 	repo := repomocks.NewMockSessionStateRepository(t)
@@ -45,7 +55,15 @@ func newRotationFixture(t *testing.T) *rotationFixture {
 			f.onWrite = nil
 			hook()
 		}
-		f.writes = append(f.writes, string(state.SessionID)+":"+string(state.Windows[0].Tabs[0].ID))
+		if err := f.failWrite; err != nil {
+			f.failWrite = nil
+			return err
+		}
+		tab := "empty"
+		if tabs := state.Windows[0].Tabs; len(tabs) > 0 {
+			tab = string(tabs[0].ID)
+		}
+		f.writes = append(f.writes, string(state.SessionID)+":"+tab)
 		return nil
 	}).Maybe()
 	f.svc = NewService(usecase.NewSnapshotSessionUseCase(repo), provider, 5000)
@@ -218,5 +236,97 @@ func TestFlush_GivesUpBehindAHungWrite(t *testing.T) {
 		require.ErrorIs(t, sealed.Flush(ctx), context.DeadlineExceeded)
 		close(resume)
 		require.NoError(t, sealed.Flush(t.Context()), "it can be written later")
+	})
+}
+
+// With no idle timeout the session is sealed after its last window released the tabs.
+func TestSeal_EmptyWindowsNeverReplaceARunningSave(t *testing.T) {
+	const saved = "old:closing"
+	for name, tt := range map[string]struct {
+		fail   bool
+		change bool
+		want   []string
+	}{
+		"running save succeeds": {want: []string{saved}},
+		"running save fails":    {fail: true, want: []string{saved}},
+		"change after the save": {change: true, want: []string{saved, "old:empty"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				f := newRotationFixture(t)
+				f.svc.SetReady("old")
+				busy, resume := make(chan struct{}), make(chan struct{})
+				f.onWrite = func() { close(busy); <-resume }
+				if tt.fail {
+					f.failWrite = errors.New("disk I/O error")
+				}
+				f.svc.MarkDirty()
+				<-busy
+
+				f.tab = ""
+				if tt.change {
+					f.svc.MarkDirty()
+				}
+				start := time.Now()
+				sealed := f.svc.Seal("old")
+				require.NoError(t, f.svc.Stop(t.Context()))
+				require.Zero(t, time.Since(start))
+
+				flushed := make(chan error, 1)
+				go func() { flushed <- sealed.Flush(t.Context()) }()
+				synctest.Wait()
+				close(resume)
+				require.NoError(t, <-flushed)
+				synctest.Wait()
+				require.Equal(t, tt.want, f.writes)
+				require.NoError(t, sealed.Flush(t.Context()))
+				require.Equal(t, tt.want[len(tt.want)-1], f.writes[len(f.writes)-1])
+			})
+		})
+	}
+}
+
+// The capture ran while the windows existed, but its save has not gone on yet.
+func TestSeal_KeepsACaptureNotYetHandedOver(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newRotationFixture(t)
+		f.svc.SetReady("old")
+		captured, resume := make(chan struct{}), make(chan struct{})
+		f.afterCapture = func() { close(captured); <-resume }
+		f.svc.MarkDirty()
+		<-captured
+
+		f.tab = ""
+		sealed := f.svc.Seal("old")
+		require.NoError(t, f.svc.Stop(t.Context()))
+		flushed := make(chan error, 1)
+		go func() { flushed <- sealed.Flush(t.Context()) }()
+		synctest.Wait()
+		close(resume)
+		require.NoError(t, <-flushed)
+		require.Equal(t, []string{"old:closing"}, f.writes)
+	})
+}
+
+// A capture still waiting for the UI thread cannot see the windows anymore: the last
+// regular snapshot stays, and quitting does not wait for that thread.
+func TestSeal_CaptureThatMissedTheWindowsWritesNothing(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newRotationFixture(t)
+		f.svc.SetReady("old")
+		waiting, resume := make(chan struct{}), make(chan struct{})
+		f.onCapture = func() { close(waiting); <-resume }
+		f.svc.MarkDirty()
+		<-waiting
+
+		f.tab = ""
+		sealed := f.svc.Seal("old")
+		require.NoError(t, f.svc.Stop(t.Context()))
+		start := time.Now()
+		require.ErrorIs(t, sealed.Flush(t.Context()), port.ErrSnapshotUnavailable)
+		require.Equal(t, runningCaptureWait, time.Since(start))
+		close(resume)
+		synctest.Wait()
+		require.Empty(t, f.writes)
 	})
 }
