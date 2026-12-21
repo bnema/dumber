@@ -88,7 +88,7 @@ func TestLaunchSmoke(t *testing.T) {
 	requireTools(t)
 	ps := newPageServer(t)
 	sb := newSandbox(t)
-	sb.bin = buildDumber(t, sb.root, protectedGCFlags)
+	sb.bin = buildDumber(t, sb.root, stressGCFlags(os.LookupEnv))
 	startNeferwl(t, sb, sessionID(t), 5*time.Minute)
 	t.Cleanup(func() { stopAll(t, sb.bin) })
 	p := launchDumber(t, sb, ps.url(hostIP, "/page"), filepath.Join(sb.root, "out"))

@@ -52,7 +52,7 @@ LDFLAGS=-ldflags "-X main.version=$(VERSION) -X main.commit=$(COMMIT) -X main.bu
 GCFLAGS=-gcflags 'all=-N -l'
 
 # Compiler flags of the binary tested by `make stress`. Set it to nothing to
-# test an optimized build: make stress STRESS_GCFLAGS=
+# test an optimized build: make stress STRESS_GCFLAGS= STRESS_DURATION=15m
 STRESS_GCFLAGS?=all=-N -l
 
 # VCS stamping for measured binaries. build-quick stays unstamped for fast
@@ -118,7 +118,7 @@ install-local: build-quick ## Install dumber to ~/.local/bin atomically
 # Development targets
 dev: ## Run in development mode
 	@echo "Running in development mode..."
-	go run $(MAIN_PATH)
+	go run $(GCFLAGS) $(MAIN_PATH)
 
 run: build-quick ## Build and run
 	@echo "Running $(BINARY_NAME)..."
