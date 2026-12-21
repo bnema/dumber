@@ -7,6 +7,9 @@
 // signal to Go's handler (as JavaScriptCore does for faults it does not own),
 // the runtime aborts with "non-Go code set up signal handler without
 // SA_ONSTACK flag" instead of turning a fault into a panic.
+//
+// It also gives signals back to their previous handler when a native library
+// takes them over (see Capture).
 package sigstack
 
 import (

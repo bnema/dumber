@@ -228,6 +228,13 @@ func absorbSIGPIPE() {
 	signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE)
 }
 
+// captureTerminationSignals records Go's handlers for the signals Chromium takes
+// over during init. Its shutdown handlers ignore DisableSignalHandlers and exit
+// the process without running Dumber's own shutdown.
+func captureTerminationSignals() sigstack.Snapshot {
+	return sigstack.Capture(int(syscall.SIGTERM), int(syscall.SIGINT), int(syscall.SIGHUP))
+}
+
 // initializeCEF calls cef_initialize with the App to register custom schemes
 // and browser-process callbacks (OnBeforeCommandLineProcessing, etc.).
 func initializeCEF(eng *Engine, settings purecef.Settings, logger *zerolog.Logger) error {
@@ -243,12 +250,17 @@ func initializeCEF(eng *Engine, settings purecef.Settings, logger *zerolog.Logge
 	if settings.DisableSignalHandlers {
 		absorbSIGPIPE()
 	}
+	terminationSignals := captureTerminationSignals()
 	if err := purecef.InitWithApp(settings, app); err != nil {
 		return fmt.Errorf("cef.InitWithApp: %w", err)
 	}
 	activeStartupTrace().Mark("cef_initialized")
+	restoreErr := terminationSignals.Restore()
 	// Logged by SetHandlerContext, once the session log file exists.
 	eng.signalOnStackInit = sigstack.Repair()
+	if restoreErr != nil {
+		eng.signalOnStackInit.Errors = append(eng.signalOnStackInit.Errors, restoreErr)
+	}
 	if libcefPath := loadedLibCEFPath(); libcefPath != "" {
 		eng.runtimeLib = newRuntimeLibrary(libcefPath)
 		logger.Info().

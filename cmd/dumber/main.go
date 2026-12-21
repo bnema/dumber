@@ -966,6 +966,11 @@ func setupSignalHandler(ctx context.Context, app *ui.App) {
 	log := logging.FromContext(ctx)
 	sigCh := make(chan os.Signal, 2)
 	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
+	// Closing the launching terminal quits gracefully too, unless the process
+	// was started with SIGHUP ignored (nohup).
+	if !signal.Ignored(syscall.SIGHUP) {
+		signal.Notify(sigCh, syscall.SIGHUP)
+	}
 	go func() {
 		sig := <-sigCh
 		log.Info().Str("signal", sig.String()).Msg("received interrupt, quitting gracefully")
