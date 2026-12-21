@@ -432,7 +432,7 @@ func runGUIWithProfile(cfg *config.Config, timing startupTiming, profile runtime
 		ui.EnsureAdwaitaInitialized()
 	})
 
-	needsEagerDB := restoreSessionID != "" || cfg.Session.AutoRestore
+	needsEagerDB := restoreSessionID != "" || autoRestores(cfg)
 
 	engine, repos, dbCleanup, err := initStackAndRepos(ctx, cfg, initResult, needsEagerDB)
 	if err != nil {
@@ -443,7 +443,7 @@ func runGUIWithProfile(cfg *config.Config, timing startupTiming, profile runtime
 	}
 	timer.Mark("db_webkit_parallel")
 
-	ctx, browserSession, sessionCleanup, err := initBrowserSession(ctx, cfg, repos)
+	ctx, browserSession, sessionCleanup, err := initBrowserSession(ctx, cfg, repos, initResult.RuntimeProfile.BrowserProfile)
 	if err != nil {
 		return reportBrowserSessionStartupError(bootstrapLog, err)
 	}
@@ -460,9 +460,6 @@ func runGUIWithProfile(cfg *config.Config, timing startupTiming, profile runtime
 
 	useCases := createUseCases(ctx, repos, cfg)
 	defer useCases.Close()
-	if needsEagerDB {
-		handleAutoRestore(ctx, cfg, useCases, browserSession.Session.ID)
-	}
 
 	idleInhibitor := idle.NewPortalInhibitor(ctx)
 	defer closeIdleInhibitor(idleInhibitor)
@@ -533,7 +530,6 @@ func runStandaloneOmnibox() int {
 		nil,
 		repos,
 		useCases,
-		nil,
 		nil,
 		nil,
 	)
@@ -721,9 +717,9 @@ func initBrowserSession(
 	ctx context.Context,
 	cfg *config.Config,
 	repos *repositories,
+	profile entity.BrowserProfile,
 ) (context.Context, *bootstrap.BrowserSession, func(), error) {
-	deferPersist := restoreSessionID == "" && !cfg.Session.AutoRestore
-	browserSession, sessionCtx, err := bootstrap.StartBrowserSession(ctx, cfg, repos.session, deferPersist)
+	browserSession, sessionCtx, err := bootstrap.StartBrowserSession(ctx, cfg, repos.session, profile)
 	if err != nil {
 		return ctx, nil, nil, err
 	}
@@ -756,14 +752,15 @@ func buildAndConfigureApp(
 		ctx, cfg, initResult.RuntimeProfile, initResult.ThemeManager,
 		initResult.ResolveThemeUC, initResult.ExternalThemeSource,
 		initResult.ExternalThemeWatcher, initResult.ColorResolver, initResult.AdwaitaDetector,
-		engine, repos, useCases, idleInhibitor, browserSession.Lifecycle, browserSession.CrashReports(),
+		engine, repos, useCases, idleInhibitor, browserSession.Lifecycle,
 	)
 	if err != nil {
 		return nil, err
 	}
 	uiDeps.SessionWindows = browserSession.Lifecycle
-	uiDeps.ReopenRestoreUC = usecase.NewRestoreReopenedSessionUseCase(
-		browserSession.Lifecycle, browserSession.Lifecycle, useCases.lastRestorable)
+	uiDeps.AutoRestoreUC = usecase.NewAutoRestoreSessionUseCase(browserSession.Lifecycle, browserSession.Lifecycle,
+		browserSession.Cleanup, useCases.lastRestorable, initResult.RuntimeProfile.BrowserProfile)
+	loadAutoRestore(ctx, cfg, uiDeps)
 	configureDeferredInit(uiDeps, cfg, browserSession)
 	if initResult.RuntimeProfile.InstanceRoot != "" {
 		uiDeps.ApplicationID = ui.AppID + ".instance." + initResult.RuntimeProfile.InstanceAppIDSuffix
@@ -856,14 +853,6 @@ func configureDeferredInit(
 	cfg *config.Config,
 	session *bootstrap.BrowserSession,
 ) {
-	if uiDeps == nil {
-		return
-	}
-
-	// If session was already persisted (not deferred), mark snapshot service ready immediately
-	// via callback that will be set by the app after initialization
-	sessionAlreadyPersisted := session == nil || session.Persist == nil
-
 	uiDeps.OnFirstWebViewShown = func(cbCtx context.Context) {
 		logger := logging.FromContext(cbCtx)
 		bgCtx := logging.WithContext(context.Background(), *logger)
@@ -875,28 +864,19 @@ func configureDeferredInit(
 			logDeferredInitResults(bgCtx, result)
 		}()
 
-		if sessionAlreadyPersisted {
-			// Session was persisted eagerly, notify immediately
+		// Save the session once the first page is on its way, then tell the UI.
+		go func() {
+			if persistErr := session.Persist(bgCtx); persistErr != nil {
+				logger.Error().Err(persistErr).Msg("deferred session persistence failed")
+				return
+			}
+			if reports := session.CrashReports(); len(reports) > 0 && uiDeps.OnCrashReportsDetected != nil {
+				uiDeps.OnCrashReportsDetected(reports)
+			}
 			if uiDeps.OnSessionPersisted != nil {
 				uiDeps.OnSessionPersisted(session.Session.ID)
 			}
-		} else if session.Persist != nil {
-			// Session persist is deferred, notify after it completes
-			go func() {
-				if persistErr := session.Persist(bgCtx); persistErr != nil {
-					logger.Error().Err(persistErr).Msg("deferred session persistence failed")
-				} else {
-					if uiDeps.OnCrashReportsDetected != nil {
-						if reports := session.CrashReports(); len(reports) > 0 {
-							uiDeps.OnCrashReportsDetected(reports)
-						}
-					}
-					if uiDeps.OnSessionPersisted != nil {
-						uiDeps.OnSessionPersisted(session.Session.ID)
-					}
-				}
-			}()
-		}
+		}()
 	}
 }
 
@@ -939,30 +919,25 @@ func logDeferredInitResults(ctx context.Context, result bootstrap.DeferredInitRe
 	log.Debug().Dur("duration", result.Duration).Msg("deferred init complete")
 }
 
-func handleAutoRestore(
-	ctx context.Context,
-	cfg *config.Config,
-	uc *useCases,
-	currentSessionID entity.SessionID,
-) {
-	if !cfg.Session.AutoRestore || restoreSessionID != "" {
+// autoRestores reports whether this launch shows the last session: auto-restore is on
+// and the launch named neither a session nor a page.
+func autoRestores(cfg *config.Config) bool {
+	return cfg.Session.AutoRestore && restoreSessionID == "" &&
+		domainurl.OpensStartupPage(initialURL, cfg.Workspace.StartupURL)
+}
+
+// loadAutoRestore gives the UI the state of the session this launch shows, if any. It
+// runs before the current session is saved, which starts the deletion of old ones.
+func loadAutoRestore(ctx context.Context, cfg *config.Config, uiDeps *ui.Dependencies) {
+	if !autoRestores(cfg) {
 		return
 	}
-	log := logging.FromContext(ctx)
-	out, err := uc.lastRestorable.Execute(ctx, usecase.GetLastRestorableSessionInput{
-		ExcludeSessionID: currentSessionID,
-	})
+	state, err := uiDeps.AutoRestoreUC.Execute(ctx)
 	if err != nil {
-		log.Warn().Err(err).Msg("auto-restore: failed to find restorable session")
+		logging.FromContext(ctx).Warn().Err(err).Msg("auto-restore: failed to find restorable session")
 		return
 	}
-	if out.SessionID != "" {
-		restoreSessionID = string(out.SessionID)
-		log.Info().
-			Str("session_id", restoreSessionID).
-			Int("tabs", len(out.State.Tabs)).
-			Msg("auto-restore: found last session")
-	}
+	uiDeps.RestoreState = state
 }
 
 func setupSignalHandler(ctx context.Context, app *ui.App) {
@@ -1201,7 +1176,6 @@ func buildUIDependencies(
 	uc *useCases,
 	idleInhibitor port.IdleInhibitor,
 	currentSession port.CurrentSessionProvider,
-	startupCrashReports []string,
 ) (*ui.Dependencies, error) {
 	var filterManager port.FilterManager
 	if fmp, ok := engine.(port.FilterManagerProvider); ok {
@@ -1248,7 +1222,6 @@ func buildUIDependencies(
 		RuntimeConfig:         runtimeConfig,
 		InitialURL:            initialURL,
 		RestoreSessionID:      restoreSessionID,
-		StartupCrashReports:   startupCrashReports,
 		Theme:                 themeManager,
 		ResolveThemeUC:        resolveThemeUC,
 		ExternalThemeSource:   externalThemeSource,

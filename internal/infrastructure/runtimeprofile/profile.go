@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+
+	"bnema.dev/dumber/internal/domain/entity"
 )
 
 const (
@@ -71,12 +73,14 @@ type Profile struct {
 	InstanceRoot        string
 	InstanceAppIDSuffix string
 	// Ephemeral marks a temporary profile that is deleted when its host exits.
-	Ephemeral   bool
-	Mode        Mode
-	Engine      string
-	Shared      SharedPaths
-	EnginePaths EnginePaths
-	IPC         IPCPaths
+	Ephemeral bool
+	// BrowserProfile names the browser data sessions of this process use.
+	BrowserProfile entity.BrowserProfile
+	Mode           Mode
+	Engine         string
+	Shared         SharedPaths
+	EnginePaths    EnginePaths
+	IPC            IPCPaths
 }
 
 // Resolve builds a runtime profile from pure inputs.

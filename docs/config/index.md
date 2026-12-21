@@ -697,7 +697,7 @@ transition_duration = 120
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
-| `session.auto_restore` | bool | `false` | Automatically restore the last session on startup |
+| `session.auto_restore` | bool | `false` | Restore the last session of the same browser profile that has tabs when the browser opens without a URL. Ephemeral sessions are never restored this way |
 | `session.snapshot_interval_ms` | int | `5000` | Minimum interval between snapshots in milliseconds |
 | `session.max_exited_sessions` | int | `50` | Maximum number of exited sessions to keep |
 | `session.max_exited_session_age_days` | int | `7` | Maximum age in days for exited sessions (auto-deleted on startup) |

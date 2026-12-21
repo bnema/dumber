@@ -17,6 +17,8 @@ type SessionRepository interface {
 	// ListActiveBrowser returns every browser session not marked ended, newest first.
 	ListActiveBrowser(ctx context.Context) ([]*entity.Session, error)
 	GetRecent(ctx context.Context, limit int) ([]*entity.Session, error)
+	// GetRecentBrowser returns at most limit browser sessions of one profile, newest first.
+	GetRecentBrowser(ctx context.Context, profile entity.BrowserProfile, limit int) ([]*entity.Session, error)
 	MarkEnded(ctx context.Context, id entity.SessionID, endedAt time.Time) error
 	// MarkEndedAtLastActivity ends an active session at its last snapshot time, or its
 	// start time. It reports false when the session was already ended or does not exist.

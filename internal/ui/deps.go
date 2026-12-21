@@ -19,11 +19,12 @@ type Dependencies struct {
 	// ApplicationID optionally distinguishes the GUI for the Wayland compositor.
 	ApplicationID string
 	// Core context and configuration
-	Ctx                    context.Context
-	RuntimeConfig          port.RuntimeConfigProvider
-	InitialURL             string // URL to open on startup (optional)
-	RestoreSessionID       string // Session ID to restore on startup (optional)
-	StartupCrashReports    []string
+	Ctx              context.Context
+	RuntimeConfig    port.RuntimeConfigProvider
+	InitialURL       string // URL to open on startup (optional)
+	RestoreSessionID string // Session ID to restore on startup (optional)
+	// RestoreState is the session auto-restore shows on startup, already loaded (optional).
+	RestoreState           *entity.SessionState
 	OnFirstWebViewShown    func(context.Context)
 	OnSessionPersisted     func(entity.SessionID) // Called by main after session is persisted to DB
 	OnCrashReportsDetected func([]string)
@@ -88,7 +89,7 @@ type Dependencies struct {
 	SessionRepo      repository.SessionRepository
 	CurrentSession   port.CurrentSessionProvider // nil when no browser session exists
 	SessionWindows   port.BrowserSessionWindows  // nil when no browser session exists
-	ReopenRestoreUC  *usecase.RestoreReopenedSessionUseCase
+	AutoRestoreUC    *usecase.AutoRestoreSessionUseCase
 	SnapshotUC       *usecase.SnapshotSessionUseCase
 	// SnapshotServiceFactory creates a snapshot service bound to the given window state provider.
 	// Called after the App is initialized so the App can serve as the provider.

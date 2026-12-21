@@ -2665,17 +2665,31 @@ func (a *App) MarkDirty() {
 	}
 }
 
+// startupRestore returns how to restore the session this launch shows, or nil. A session
+// asked for by ID wins over the one auto-restore found.
+func (a *App) startupRestore(ctx context.Context) (func() error, entity.SessionID) {
+	if a.deps == nil {
+		return nil, ""
+	}
+	if id := entity.SessionID(a.deps.RestoreSessionID); id != "" {
+		return func() error { return a.restoreSession(ctx, id) }, id
+	}
+	if state := a.deps.RestoreState; state != nil {
+		return func() error { return a.restoreSessionState(ctx, state) }, state.SessionID
+	}
+	return nil, ""
+}
+
 func (a *App) createInitialTab(ctx context.Context) {
 	log := logging.FromContext(ctx)
 
-	// Check if we should restore a session
-	if a.deps != nil && a.deps.RestoreSessionID != "" {
-		if err := a.restoreSession(ctx, entity.SessionID(a.deps.RestoreSessionID)); err != nil {
-			log.Error().Err(err).Str("session_id", a.deps.RestoreSessionID).Msg("failed to restore session, creating default tab")
+	if restore, id := a.startupRestore(ctx); restore != nil {
+		if err := restore(); err != nil {
+			log.Error().Err(err).Str("session_id", string(id)).Msg("failed to restore session, creating default tab")
 			// Show error toast and fall through to create default tab
 			a.showToastOnLastFocusedBrowserWindow(ctx, "Session restore failed", component.ToastWarning)
 		} else {
-			log.Info().Str("session_id", a.deps.RestoreSessionID).Msg("session restored")
+			log.Info().Str("session_id", string(id)).Msg("session restored")
 			// Show success toast for session restoration
 			a.showToastOnLastFocusedBrowserWindow(ctx, "Session restored", component.ToastSuccess)
 			return
@@ -2749,10 +2763,22 @@ func (a *App) clearSessionRestoreUIState(ctx context.Context) {
 }
 
 func (a *App) restoreSession(ctx context.Context, sessionID entity.SessionID) error {
-	state, restoredWindows, err := a.loadRestoredWindowStates(ctx, sessionID)
-	if err != nil {
-		return err
+	if a.deps == nil || a.deps.SessionStateRepo == nil {
+		return fmt.Errorf("session state repo not available")
 	}
+	state, err := a.deps.SessionStateRepo.GetSnapshot(ctx, sessionID)
+	if err != nil {
+		return fmt.Errorf("load session state: %w", err)
+	}
+	if state == nil {
+		return fmt.Errorf("session state not found")
+	}
+	return a.restoreSessionState(ctx, state)
+}
+
+// restoreSessionState replaces the windows opened at startup with those of state.
+func (a *App) restoreSessionState(ctx context.Context, state *entity.SessionState) error {
+	restoredWindows := entity.WindowTabListsFromSnapshot(state, a.generateID)
 
 	logging.FromContext(ctx).Info().
 		Int("windows", len(restoredWindows)).
@@ -2788,28 +2814,11 @@ func (a *App) restoreSession(ctx context.Context, sessionID entity.SessionID) er
 		return err
 	}
 	a.showRestoredRuntimeWindows(runtimeWindows)
+	// The restored session may be expired and deleted soon: these tabs need a snapshot
+	// of their own even when nothing else changes.
+	a.MarkDirty()
 
 	return nil
-}
-
-func (a *App) loadRestoredWindowStates(
-	ctx context.Context,
-	sessionID entity.SessionID,
-) (*entity.SessionState, []entity.WindowTabListState, error) {
-	if a.deps == nil || a.deps.SessionStateRepo == nil {
-		return nil, nil, fmt.Errorf("session state repo not available")
-	}
-
-	state, err := a.deps.SessionStateRepo.GetSnapshot(ctx, sessionID)
-	if err != nil {
-		return nil, nil, fmt.Errorf("load session state: %w", err)
-	}
-	if state == nil {
-		return nil, nil, fmt.Errorf("session state not found")
-	}
-
-	restoredWindows := entity.WindowTabListsFromSnapshot(state, a.generateID)
-	return state, restoredWindows, nil
 }
 
 func (a *App) prepareRuntimeWindows(ctx context.Context, windowCount int) ([]*browserWindow, bool, error) {
@@ -3064,10 +3073,6 @@ func (a *App) finalizeActivation(ctx context.Context) {
 	}
 	a.startBrowserLaunchRelayListener(ctx)
 	log.Info().Msg("main window displayed")
-
-	if a.deps != nil && len(a.deps.StartupCrashReports) > 0 {
-		a.showCrashReportToast(ctx, a.deps.StartupCrashReports)
-	}
 
 	// Defer non-critical initialization until after first navigation starts.
 	// This keeps pool prewarm, config watcher, and filter loading from

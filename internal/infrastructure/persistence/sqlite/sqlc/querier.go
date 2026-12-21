@@ -56,6 +56,7 @@ type Querier interface {
 	// usable. Rows with a NULL last_visited are intentionally excluded.
 	GetMostVisitedHistorySinceCutoff(ctx context.Context, arg GetMostVisitedHistorySinceCutoffParams) ([]History, error)
 	GetPermission(ctx context.Context, arg GetPermissionParams) (Permission, error)
+	GetRecentBrowserSessionsByProfile(ctx context.Context, arg GetRecentBrowserSessionsByProfileParams) ([]Session, error)
 	GetRecentHistory(ctx context.Context, arg GetRecentHistoryParams) ([]History, error)
 	GetRecentHistoryByDomain(ctx context.Context, arg GetRecentHistoryByDomainParams) ([]History, error)
 	GetRecentHistorySince(ctx context.Context, datetime interface{}) ([]History, error)

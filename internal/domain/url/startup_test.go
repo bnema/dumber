@@ -26,3 +26,21 @@ func TestDefaultBrowserStartupURL(t *testing.T) {
 		t.Fatalf("DefaultBrowserStartupURL() = %q, want dumb://home", got)
 	}
 }
+
+func TestOpensStartupPage(t *testing.T) {
+	for _, tt := range []struct {
+		requested, configured string
+		want                  bool
+	}{
+		{"", "", true},
+		{"", "example.com", true},
+		{"dumb://home", "", true},
+		{"https://example.com", "example.com", true},
+		{"https://clicked.example", "", false},
+		{"dumb://home", "example.com", false},
+	} {
+		if got := OpensStartupPage(tt.requested, tt.configured); got != tt.want {
+			t.Errorf("OpensStartupPage(%q, %q) = %v, want %v", tt.requested, tt.configured, got, tt.want)
+		}
+	}
+}

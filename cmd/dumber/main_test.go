@@ -7,11 +7,17 @@ import (
 	"time"
 
 	"bnema.dev/dumber/internal/application/port/mocks"
+	"bnema.dev/dumber/internal/application/usecase"
 	"bnema.dev/dumber/internal/bootstrap"
+	"bnema.dev/dumber/internal/domain/entity"
+	repomocks "bnema.dev/dumber/internal/domain/repository/mocks"
 	"bnema.dev/dumber/internal/infrastructure/colorscheme"
 	"bnema.dev/dumber/internal/infrastructure/config"
 	"bnema.dev/dumber/internal/infrastructure/desktop"
+	"bnema.dev/dumber/internal/ui"
 	"github.com/rs/zerolog"
+	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
 )
 
 func TestReportParallelInitErrorReturnsFailureToCaller(t *testing.T) {
@@ -395,4 +401,65 @@ func TestBrowseForwardExitPreservesRestoreOwnership(t *testing.T) {
 			t.Errorf("%+v: got %d", tt, got)
 		}
 	}
+}
+
+func TestAutoRestores(t *testing.T) {
+	previousURL, previousID := initialURL, restoreSessionID
+	t.Cleanup(func() { initialURL, restoreSessionID = previousURL, previousID })
+
+	for name, tt := range map[string]struct {
+		off         bool
+		url, sessID string
+		want        bool
+	}{
+		"plain launch":     {url: "https://start.example", want: true},
+		"explicit page":    {url: "https://clicked.example"},
+		"explicit session": {url: "https://start.example", sessID: "20260101_120000_abcd"},
+		"setting off":      {off: true, url: "https://start.example"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg := &config.Config{}
+			cfg.Session.AutoRestore = !tt.off
+			cfg.Workspace.StartupURL = "https://start.example"
+			initialURL, restoreSessionID = tt.url, tt.sessID
+			if got := autoRestores(cfg); got != tt.want {
+				t.Fatalf("autoRestores() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestLoadAutoRestore_GivesTheUILastSession(t *testing.T) {
+	previousURL, previousID := initialURL, restoreSessionID
+	t.Cleanup(func() { initialURL, restoreSessionID = previousURL, previousID })
+
+	ended := time.Now()
+	tabs := entity.NewTabList()
+	tabs.Add(entity.NewTab("tab", "ws", entity.NewPane("pane")))
+	last := entity.SnapshotFromWindowTabLists("last", []entity.WindowTabListState{{WindowID: "w", Tabs: tabs}}, 0, ended)
+	load := func(t *testing.T, url string, storeErr error) *ui.Dependencies {
+		sessions, states := repomocks.NewMockSessionRepository(t), repomocks.NewMockSessionStateRepository(t)
+		windows, current := mocks.NewMockBrowserSessionWindows(t), mocks.NewMockCurrentSessionProvider(t)
+		if url == "" { // Any other launch must not look for a session.
+			windows.EXPECT().AwaitSettled(mock.Anything).Return(nil).Once()
+			current.EXPECT().CurrentSessionID().Return("new").Once()
+			sessions.EXPECT().ListActiveBrowser(mock.Anything).Return(nil, storeErr).Once()
+			if storeErr == nil {
+				sessions.EXPECT().GetRecentBrowser(mock.Anything, entity.BrowserProfileDefault, mock.Anything).
+					Return([]*entity.Session{{ID: "last", Type: entity.SessionTypeBrowser, EndedAt: &ended}}, nil).Once()
+				states.EXPECT().GetSnapshot(mock.Anything, entity.SessionID("last")).Return(last, nil).Once()
+			}
+		}
+		cfg := &config.Config{}
+		cfg.Session.AutoRestore = true
+		initialURL, restoreSessionID = url, ""
+		uiDeps := &ui.Dependencies{AutoRestoreUC: usecase.NewAutoRestoreSessionUseCase(windows, current,
+			usecase.NewCleanupSessionsUseCase(sessions, nil, mocks.NewMockSessionLeaseStore(t)),
+			usecase.NewGetLastRestorableSessionUseCase(sessions, states), entity.BrowserProfileDefault)}
+		loadAutoRestore(context.Background(), cfg, uiDeps)
+		return uiDeps
+	}
+	require.Same(t, last, load(t, "", nil).RestoreState)
+	require.Nil(t, load(t, "https://clicked.example", nil).RestoreState)
+	require.Nil(t, load(t, "", errors.New("database is locked")).RestoreState)
 }

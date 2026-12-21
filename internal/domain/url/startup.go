@@ -23,3 +23,10 @@ func ResolveBrowserStartupURL(explicit, configured string) string {
 	}
 	return defaultBrowserStartupURL
 }
+
+// OpensStartupPage reports whether opening requested shows the startup page, so that
+// the launch asked for no particular page. An empty requested URL does.
+func OpensStartupPage(requested, configured string) bool {
+	return Normalize(ResolveBrowserStartupURL(requested, configured)) ==
+		Normalize(ResolveBrowserStartupURL("", configured))
+}

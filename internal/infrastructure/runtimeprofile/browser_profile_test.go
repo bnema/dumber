@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"bnema.dev/dumber/internal/domain/entity"
 	"github.com/stretchr/testify/require"
 )
 
@@ -56,4 +57,21 @@ func TestAllowsIdleRuntime(t *testing.T) {
 	webkit := base
 	webkit.Engine = "webkit"
 	require.False(t, webkit.AllowsIdleRuntime())
+}
+
+func TestBrowserProfileIdentity(t *testing.T) {
+	base := Profile{Engine: engineCEF}
+	require.Equal(t, entity.BrowserProfileDefault, base.BrowserProfile)
+	seen := map[entity.BrowserProfile]bool{base.BrowserProfile: true}
+	for _, name := range []string{"work", "home", "ephemeral", "default"} {
+		named, err := base.WithBrowserProfile(name, "/tmp/dumber-test")
+		require.NoError(t, err)
+		require.False(t, seen[named.BrowserProfile], "%q shares the identity of another profile", name)
+		require.True(t, named.BrowserProfile.AllowsAutoRestore())
+		seen[named.BrowserProfile] = true
+	}
+	ephemeral, err := base.WithEphemeralBrowserProfile("/tmp/dumber-test")
+	require.NoError(t, err)
+	require.False(t, ephemeral.BrowserProfile.AllowsAutoRestore())
+	require.False(t, seen[ephemeral.BrowserProfile])
 }

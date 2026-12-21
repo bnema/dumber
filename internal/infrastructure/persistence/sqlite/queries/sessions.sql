@@ -1,6 +1,6 @@
 -- name: InsertSession :exec
-INSERT INTO sessions (id, type, started_at, ended_at, process_id)
-VALUES (?, ?, ?, ?, ?);
+INSERT INTO sessions (id, type, started_at, ended_at, process_id, browser_profile)
+VALUES (?, ?, ?, ?, ?, ?);
 
 -- name: GetSessionByID :one
 SELECT * FROM sessions WHERE id = ? LIMIT 1;
@@ -18,6 +18,12 @@ ORDER BY started_at DESC;
 
 -- name: GetRecentSessions :many
 SELECT * FROM sessions
+ORDER BY started_at DESC
+LIMIT ?;
+
+-- name: GetRecentBrowserSessionsByProfile :many
+SELECT * FROM sessions
+WHERE type = 'browser' AND browser_profile = ?
 ORDER BY started_at DESC
 LIMIT ?;
 

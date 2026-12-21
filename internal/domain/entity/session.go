@@ -25,6 +25,7 @@ type Session struct {
 	StartedAt time.Time
 	EndedAt   *time.Time
 	ProcessID *int
+	Profile   BrowserProfile
 }
 
 func (s *Session) ShortID() string {
