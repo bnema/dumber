@@ -2814,6 +2814,9 @@ func (a *App) restoreSessionState(ctx context.Context, state *entity.SessionStat
 		return err
 	}
 	a.showRestoredRuntimeWindows(runtimeWindows)
+	// The restored session may be expired and deleted soon: these tabs need a snapshot
+	// of their own even when nothing else changes.
+	a.MarkDirty()
 
 	return nil
 }
