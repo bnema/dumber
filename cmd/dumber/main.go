@@ -762,6 +762,8 @@ func buildAndConfigureApp(
 		return nil, err
 	}
 	uiDeps.SessionWindows = browserSession.Lifecycle
+	uiDeps.ReopenRestoreUC = usecase.NewRestoreReopenedSessionUseCase(
+		browserSession.Lifecycle, browserSession.Lifecycle, useCases.lastRestorable)
 	configureDeferredInit(uiDeps, cfg, browserSession)
 	if initResult.RuntimeProfile.InstanceRoot != "" {
 		uiDeps.ApplicationID = ui.AppID + ".instance." + initResult.RuntimeProfile.InstanceAppIDSuffix

@@ -168,6 +168,7 @@ func (a *App) openFreshWindow(ctx context.Context, url string) error {
 		Bool("has_tabs_uc", a.tabsUC != nil).
 		Msg("ui: open fresh window started")
 
+	restore := a.restoresOnReopen(url)
 	created, err := a.createBrowserWindow(ctx, url)
 	if err != nil {
 		log.Warn().Err(err).
@@ -185,6 +186,10 @@ func (a *App) openFreshWindow(ctx context.Context, url string) error {
 		Str("window_id", created.id).
 		Int("window_count_after_register", len(a.browserWindows)).
 		Msg("ui: open fresh window registered browser window")
+	if restore {
+		a.restoreIntoReopenedWindow(created, url)
+		return nil
+	}
 
 	var openErr error
 	path := "tabs_uc"

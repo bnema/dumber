@@ -27,6 +27,10 @@ type BrowserSessionWindows interface {
 	// once, from another goroutine, when the session is ended or has taken too
 	// long.
 	LastWindowClosing(ctx context.Context, settled func()) bool
+	// AwaitSettled waits, for a limited time, until the closed sessions are ended,
+	// so they can be restored. It fails when one could not be ended. It must not run
+	// on the UI thread.
+	AwaitSettled(ctx context.Context) error
 }
 
 // SessionSnapshots is the part of the snapshot service that follows the browser

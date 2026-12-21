@@ -38,6 +38,9 @@ func NewGetLastRestorableSessionUseCase(
 type GetLastRestorableSessionInput struct {
 	// ExcludeSessionID is the current session ID to exclude from results.
 	ExcludeSessionID entity.SessionID
+	// IncludeWindowTabs also accepts snapshots that keep their tabs per window.
+	// Without it only snapshots with a flat tab list are found.
+	IncludeWindowTabs bool
 }
 
 // GetLastRestorableSessionOutput contains the found restorable session, if any.
@@ -94,7 +97,13 @@ func (uc *GetLastRestorableSessionUseCase) Execute(
 		}
 
 		// Skip sessions with no tabs
-		if len(state.Tabs) == 0 {
+		tabCount := len(state.Tabs)
+		if input.IncludeWindowTabs {
+			for i := range state.Windows {
+				tabCount += len(state.Windows[i].Tabs)
+			}
+		}
+		if tabCount == 0 {
 			log.Debug().
 				Str("session_id", string(session.ID)).
 				Msg("auto-restore: skipping session with no tabs")
@@ -104,7 +113,7 @@ func (uc *GetLastRestorableSessionUseCase) Execute(
 		// Found a valid restorable session
 		log.Info().
 			Str("session_id", string(session.ID)).
-			Int("tabs", len(state.Tabs)).
+			Int("tabs", tabCount).
 			Int("panes", state.CountPanes()).
 			Msg("auto-restore: found restorable session")
 

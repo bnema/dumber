@@ -21,7 +21,13 @@ func (a *App) restoreSessionInNewWindows(ctx context.Context, id entity.SessionI
 	if err != nil {
 		return err
 	}
-	state := output.State
+	return a.openSessionState(ctx, output.State, nil)
+}
+
+// openSessionState opens the windows of a snapshot in the current session. The first
+// one uses shell, an open window without tabs, when given. On error shell stays open
+// and empty.
+func (a *App) openSessionState(ctx context.Context, state *entity.SessionState, shell *browserWindow) error {
 	restored := entity.WindowTabListsFromSnapshot(state, a.generateID)
 	if len(restored) == 0 {
 		if state.Version < entity.SessionStateVersion {
@@ -30,15 +36,18 @@ func (a *App) restoreSessionInNewWindows(ctx context.Context, id entity.SessionI
 		restored = []entity.WindowTabListState{{Tabs: entity.NewTabList()}}
 	}
 	windows := make([]*browserWindow, 0, len(restored))
-	for i := range restored {
+	if shell != nil {
+		windows = append(windows, shell)
+	}
+	for i := len(windows); i < len(restored); i++ {
 		bw, createErr := a.createBrowserWindow(ctx, "")
 		if createErr != nil {
-			a.cleanupCreatedBrowserWindows(windows)
+			a.discardSessionWindows(ctx, windows, shell)
 			return fmt.Errorf("create restored window %d: %w", i+1, createErr)
 		}
 		windows = append(windows, bw)
 	}
-	a.assignRuntimeWindowTabLists(windows, restored, false)
+	a.assignRuntimeWindowTabLists(windows, restored, shell != nil)
 	active := windows[safeWindowIndex(state.ActiveWindowIndex, len(windows))]
 	for _, bw := range windows {
 		for _, tab := range bw.tabs.Tabs {
@@ -47,7 +56,7 @@ func (a *App) restoreSessionInNewWindows(ctx context.Context, id entity.SessionI
 	}
 	previousFocus := a.lastFocusedBrowserWindow()
 	if err := a.buildRestoredWindowUI(ctx, windows); err != nil {
-		a.cleanupCreatedBrowserWindows(windows)
+		a.discardSessionWindows(ctx, windows, shell)
 		a.activateBrowserWindow(previousFocus)
 		return err
 	}
@@ -59,8 +68,20 @@ func (a *App) restoreSessionInNewWindows(ctx context.Context, id entity.SessionI
 	return nil
 }
 
-// RestoreSession accepts external restore intent on the GTK main thread.
+func (a *App) discardSessionWindows(ctx context.Context, windows []*browserWindow, shell *browserWindow) {
+	if shell != nil {
+		a.clearRuntimeWindowUI([]*browserWindow{shell})
+		a.releaseBrowserWindowTabs(ctx, shell.id, shell)
+		shell.tabs = entity.NewTabList()
+		windows = windows[1:]
+	}
+	a.cleanupCreatedBrowserWindows(windows)
+}
+
+// RestoreSession accepts external restore intent and runs it on the GTK main thread.
+// It must not be called from that thread.
 func (a *App) RestoreSession(ctx context.Context, id entity.SessionID) error {
+	a.awaitSessionsSettled()
 	return a.dispatchWindowURLWork(ctx, "ui.restore_session", "", func(ctx context.Context) error {
 		requester := a.lastFocusedBrowserWindow()
 		err := a.restoreSessionInNewWindows(ctx, id)

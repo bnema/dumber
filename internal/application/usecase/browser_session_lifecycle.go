@@ -130,6 +130,13 @@ func (uc *BrowserSessionLifecycleUseCase) LastWindowClosing(ctx context.Context,
 	return true
 }
 
+// AwaitSettled implements port.BrowserSessionWindows.
+func (uc *BrowserSessionLifecycleUseCase) AwaitSettled(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, sessionSettleLimit)
+	defer cancel()
+	return uc.Settle(ctx)
+}
+
 // Retire closes the current session to further changes and reports whether there
 // was one. Call it on the UI thread just before the last window is torn down, then
 // run Settle in the background.

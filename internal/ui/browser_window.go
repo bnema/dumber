@@ -249,6 +249,13 @@ func (bw *browserWindow) initSessionManager(ctx context.Context, a *App) {
 		)
 	}
 
+	openSession := sessionManagerOpenHandler(ctx, func(id entity.SessionID) error {
+		return a.restoreSessionInNewWindows(ctx, id)
+	}, func(ctx context.Context, message string, level component.ToastLevel) {
+		if bw.appToaster != nil {
+			bw.appToaster.Show(ctx, message, level)
+		}
+	})
 	bw.sessionManager = component.NewSessionManager(ctx, component.SessionManagerConfig{
 		ListSessionsUC:  listSessionsUC,
 		DeleteSessionUC: deleteSessionUC,
@@ -258,13 +265,9 @@ func (bw *browserWindow) initSessionManager(ctx context.Context, a *App) {
 		OnClose: func() {
 			log.Debug().Msg("session manager closed")
 		},
-		OnOpen: sessionManagerOpenHandler(ctx, func(id entity.SessionID) error {
-			return a.restoreSessionInNewWindows(ctx, id)
-		}, func(ctx context.Context, message string, level component.ToastLevel) {
-			if bw.appToaster != nil {
-				bw.appToaster.Show(ctx, message, level)
-			}
-		}),
+		OnOpen: func(id entity.SessionID) {
+			a.afterSessionsSettled(func() { openSession(id) })
+		},
 		OnToast: func(ctx context.Context, message string, level component.ToastLevel) {
 			if bw.appToaster != nil {
 				bw.appToaster.Show(ctx, message, level)
