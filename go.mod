@@ -24,7 +24,7 @@ require (
 	github.com/spf13/pflag v1.1.0
 	github.com/spf13/viper v1.21.0
 	github.com/srwiley/oksvg v0.1.0
-	github.com/srwiley/rasterx v0.0.0-20220730225603-2ab79fcdd4ef
+	github.com/srwiley/rasterx v0.0.0-20261128041338-3ef3aeed05cd
 	github.com/stretchr/testify v1.12.1
 	golang.org/x/image v0.49.0
 	golang.org/x/net v0.65.0
