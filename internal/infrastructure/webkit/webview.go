@@ -215,9 +215,6 @@ type WebView struct {
 	// of trusted dumb:// pages. It is injected only into that frame.
 	systemviewBridgeToken string
 
-	// asyncCallbacks keeps references to async JS callbacks to prevent GC
-	asyncCallbacks []any
-
 	// runJSErrorStats aggregates repeated non-fatal RunJavaScript errors by domain+signature.
 	runJSErrorStats map[string]runJSErrorStat
 
@@ -827,10 +824,6 @@ func (wv *WebView) handleResponsePolicyDecision(decisionPtr uintptr) bool {
 			inner.DownloadUri(downloadURI)
 			return false // Don't repeat
 		})
-		// Store callback reference to prevent GC before GTK calls it
-		wv.mu.Lock()
-		wv.asyncCallbacks = append(wv.asyncCallbacks, &cb)
-		wv.mu.Unlock()
 		glib.IdleAdd(&cb, 0)
 		return true
 	}
@@ -900,9 +893,6 @@ func (wv *WebView) handleNavigationPolicyDecision(decisionPtr uintptr) bool {
 			}
 			return false // Don't repeat
 		})
-		wv.mu.Lock()
-		wv.asyncCallbacks = append(wv.asyncCallbacks, &cb)
-		wv.mu.Unlock()
 		glib.IdleAdd(&cb, 0)
 
 		return true
@@ -2073,9 +2063,8 @@ func (wv *WebView) DestroyWithPolicy(policy string) {
 	wv.OnWebProcessTerminated = nil
 	wv.OnPermissionRequest = nil
 
-	// 3. Clear async callback references and popup-hosting state
+	// 3. Clear popup-hosting state
 	wv.mu.Lock()
-	wv.asyncCallbacks = nil
 	wv.browsingContextDecision = dto.HostDecision{}
 	wv.hasBrowsingContextDecision = false
 	wv.nativePopupHostAbort = nil
@@ -2148,7 +2137,6 @@ func (wv *WebView) ResetForPoolReuse() {
 	wv.canGoBack = false
 	wv.canGoFwd = false
 	wv.isLoading = false
-	wv.asyncCallbacks = nil
 	wv.runJSErrorStats = make(map[string]runJSErrorStat)
 	wv.browsingContextDecision = dto.HostDecision{}
 	wv.hasBrowsingContextDecision = false
