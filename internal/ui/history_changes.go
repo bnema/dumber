@@ -22,26 +22,24 @@ func newHistoryChangeAdapter(app *App) *historyChangeAdapter {
 	return &historyChangeAdapter{app: app}
 }
 
+// OnHistoryChanged queues the refresh and returns at once: the GTK thread waits for the
+// history recorder at shutdown, so the recorder must never wait for that thread. Nothing
+// is refreshed once shutdown has started.
 func (h *historyChangeAdapter) OnHistoryChanged(ctx context.Context, change dto.HistoryChange) {
-	if h == nil || h.app == nil {
+	if h == nil || h.app == nil || h.app.shutdownStarted.Load() {
 		return
 	}
 	app := h.app
-	run := func() {
-		app.refreshVisibleHistorySidebars(change)
-	}
-	if app.dispatchOnMainThread == nil {
+	if app.postOnMainThread == nil {
 		logging.FromContext(ctx).Warn().
-			Msg("history sidebar refresh skipped: main-thread dispatcher unavailable")
+			Msg("history sidebar refresh skipped: main-thread queue unavailable")
 		return
 	}
-	result := app.dispatchOnMainThread("ui.history_sidebar_refresh", run)
-	if !result.Completed() {
-		logging.FromContext(ctx).Warn().
-			Str("status", string(result.Status)).
-			Dur("elapsed", result.Elapsed).
-			Msg("history sidebar refresh dispatch did not complete")
-	}
+	app.postOnMainThread("ui.history_sidebar_refresh", func() {
+		if !app.shutdownStarted.Load() {
+			app.refreshVisibleHistorySidebars(change)
+		}
+	})
 }
 
 func (a *App) refreshVisibleHistorySidebars(change dto.HistoryChange) {

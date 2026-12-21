@@ -103,6 +103,8 @@ type App struct {
 	dispatchOnMainThread func(string, func()) syncdispatch.SyncDispatchResult
 	// postOnMainThread queues fn on the GTK main loop and returns at once.
 	postOnMainThread func(label string, fn func())
+	// shutdownStarted is set on the GTK thread when shutdown begins and read by workers.
+	shutdownStarted atomic.Bool
 
 	// userCSSReadSeq numbers user.css reads; userCSSAppliedSeq (main thread
 	// only) is the newest applied, so an older read never overwrites a
@@ -3127,6 +3129,7 @@ func (a *App) triggerDeferredInit(ctx context.Context) {
 func (a *App) onShutdown(ctx context.Context) {
 	log := logging.FromContext(ctx)
 	log.Debug().Msg("GTK application shutting down")
+	a.shutdownStarted.Store(true)
 
 	// Stop relay admission before snapshot/update teardown so no new work
 	// starts while persistence drains. Admitted leases keep their sockets
