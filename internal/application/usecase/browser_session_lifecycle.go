@@ -15,8 +15,8 @@ import (
 const (
 	// sessionSettleLimit bounds how long ending a session may delay idle expiry.
 	sessionSettleLimit = 5 * time.Second
-	// sessionCloseWait bounds how long process exit waits for store work that is
-	// already running.
+	// sessionCloseWait bounds how long process exit waits for the store, and how long
+	// the only attempt to save a session row may take.
 	sessionCloseWait = 10 * time.Second
 )
 
@@ -132,6 +132,58 @@ func (uc *BrowserSessionLifecycleUseCase) LastWindowClosing(ctx context.Context,
 	return true
 }
 
+// Quitting implements port.BrowserSessionWindows. The session is not ended here: a
+// crash during the rest of the shutdown must still be detected at the next start.
+func (uc *BrowserSessionLifecycleUseCase) Quitting(ctx context.Context) {
+	if !uc.sealCurrent() {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sessionSettleLimit)
+	go func() {
+		defer cancel()
+		if err := uc.saveCurrent(ctx); err != nil {
+			logging.FromContext(ctx).Warn().Err(err).Msg("final session snapshot not saved yet; it is tried again at exit")
+		}
+	}()
+}
+
+// sealCurrent takes the final state of the current session and reports whether it
+// did. The session stays current.
+func (uc *BrowserSessionLifecycleUseCase) sealCurrent() bool {
+	uc.transitions.Lock()
+	defer uc.transitions.Unlock()
+
+	uc.mu.RLock()
+	current, snapshots, closed := uc.current, uc.snapshots, uc.closed
+	uc.mu.RUnlock()
+	if current == nil || snapshots == nil || closed || current.sealed != nil {
+		return false
+	}
+	sealed := snapshots.Seal(current.session.ID)
+
+	uc.mu.Lock()
+	defer uc.mu.Unlock()
+	current.sealed = sealed
+	return true
+}
+
+func (uc *BrowserSessionLifecycleUseCase) saveCurrent(ctx context.Context) error {
+	uc.mu.RLock()
+	current := uc.current
+	uc.mu.RUnlock()
+	if current == nil {
+		return nil // Close already owns it.
+	}
+	if err := uc.acquireWork(ctx); err != nil {
+		return err
+	}
+	defer uc.releaseWork()
+	if err := uc.begin(ctx, current); err != nil {
+		return err
+	}
+	return flushSealed(ctx, current)
+}
+
 // AwaitSettled implements port.BrowserSessionWindows.
 func (uc *BrowserSessionLifecycleUseCase) AwaitSettled(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, sessionSettleLimit)
@@ -152,8 +204,8 @@ func (uc *BrowserSessionLifecycleUseCase) Retire() bool {
 	if current == nil || closed {
 		return false
 	}
-	var sealed port.SealedSnapshot
-	if snapshots != nil {
+	sealed := current.sealed // Set when the process is quitting.
+	if sealed == nil && snapshots != nil {
 		sealed = snapshots.Seal(current.session.ID)
 	}
 
@@ -243,9 +295,9 @@ func (uc *BrowserSessionLifecycleUseCase) acquireWork(ctx context.Context) error
 
 func (uc *BrowserSessionLifecycleUseCase) releaseWork() { <-uc.work }
 
-// Close ends every session of the process. No session can start afterwards. Store
-// work that hangs cannot hold the process: Close then gives up, and the next start
-// finds the session abandoned, as after a crash.
+// Close ends every session of the process. No session can start afterwards. A store
+// that hangs cannot hold the process: Close then gives up, and the next start finds
+// the session abandoned, as after a crash.
 func (uc *BrowserSessionLifecycleUseCase) Close(ctx context.Context) error {
 	uc.transitions.Lock()
 	uc.mu.Lock()
@@ -258,9 +310,9 @@ func (uc *BrowserSessionLifecycleUseCase) Close(ctx context.Context) error {
 	uc.mu.Unlock()
 	uc.transitions.Unlock()
 
-	waitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sessionCloseWait)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sessionCloseWait)
 	defer cancel()
-	if err := uc.acquireWork(waitCtx); err != nil {
+	if err := uc.acquireWork(ctx); err != nil {
 		logging.FromContext(ctx).Error().Err(err).Msg("browser session left open: earlier work did not finish")
 		return err
 	}
@@ -299,7 +351,9 @@ func (uc *BrowserSessionLifecycleUseCase) begin(ctx context.Context, s *managedS
 	// The only attempt to save the session must survive a caller that gives up.
 	ctx = context.WithoutCancel(ctx)
 	uc.journal.Starting(ctx, s.session)
-	s.lease, s.beginErr = uc.lifetime.Begin(ctx, s.session)
+	saveCtx, cancel := context.WithTimeout(ctx, sessionCloseWait)
+	s.lease, s.beginErr = uc.lifetime.Begin(saveCtx, s.session)
+	cancel()
 	if s.beginErr == nil {
 		uc.journal.Started(ctx, s.session)
 	}

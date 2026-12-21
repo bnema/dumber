@@ -150,3 +150,73 @@ func TestSeal_ReportsUnavailableWindows(t *testing.T) {
 	svc.dirty = true
 	require.ErrorIs(t, svc.Seal("old").Flush(t.Context()), port.ErrSnapshotUnavailable)
 }
+
+// Stop runs on the UI thread, which a save may need for its capture: it must return
+// at once, and the sealed state must win whatever that save was doing.
+func TestStop_AfterSealNeverWaits(t *testing.T) {
+	for name, hook := range map[string]func(*rotationFixture, func()){
+		"during capture": func(f *rotationFixture, fn func()) { f.onCapture = fn },
+		"during write":   func(f *rotationFixture, fn func()) { f.onWrite = fn },
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				f := newRotationFixture(t)
+				f.tab = "earlier"
+				f.svc.SetReady("old")
+				busy, resume := make(chan struct{}), make(chan struct{})
+				hook(f, func() { close(busy); <-resume })
+				f.svc.MarkDirty()
+				<-busy
+
+				f.tab = "closing"
+				start := time.Now()
+				sealed := f.svc.Seal("old")
+				require.NoError(t, f.svc.Stop(t.Context()))
+				require.Zero(t, time.Since(start))
+
+				flushed := make(chan error, 1)
+				go func() { flushed <- sealed.Flush(t.Context()) }()
+				synctest.Wait()
+				close(resume)
+				require.NoError(t, <-flushed)
+				synctest.Wait()
+				require.Equal(t, "old:closing", f.writes[len(f.writes)-1])
+			})
+		})
+	}
+}
+
+func TestStop_BeforeReadyNeverWaits(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newRotationFixture(t)
+		f.svc.MarkDirty()
+		start := time.Now()
+		sealed := f.svc.Seal("old")
+		require.NoError(t, f.svc.Stop(t.Context()))
+		require.NoError(t, sealed.Flush(t.Context()))
+		require.Equal(t, []string{"old:closing"}, f.writes)
+
+		unsealed := newRotationFixture(t)
+		unsealed.svc.MarkDirty()
+		require.NoError(t, unsealed.svc.Stop(t.Context()))
+		require.False(t, unsealed.svc.Active())
+		require.Zero(t, time.Since(start))
+	})
+}
+
+func TestFlush_GivesUpBehindAHungWrite(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newRotationFixture(t)
+		f.svc.SetReady("old")
+		writing, resume := make(chan struct{}), make(chan struct{})
+		f.onWrite = func() { close(writing); <-resume }
+		f.svc.MarkDirty()
+		<-writing
+		sealed := f.svc.Seal("old")
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		require.ErrorIs(t, sealed.Flush(ctx), context.DeadlineExceeded)
+		close(resume)
+		require.NoError(t, sealed.Flush(t.Context()), "it can be written later")
+	})
+}

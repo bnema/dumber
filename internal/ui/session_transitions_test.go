@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 
+	"bnema.dev/dumber/internal/application/port"
 	portmocks "bnema.dev/dumber/internal/application/port/mocks"
 	"bnema.dev/dumber/internal/application/usecase"
 	"bnema.dev/dumber/internal/domain/entity"
@@ -178,9 +179,33 @@ func TestSessionTransitions_UnregisteredWindowEndsSession(t *testing.T) {
 	require.Len(t, f.settled, 1)
 }
 
-// With timeout 0 the session port sees nothing (the mock has no expectations) and
+// With timeout 0 no window transition is reported (the mock has no expectations) and
 // the process quits with its last window. The final save then runs after the window
 // is gone, so a last-tab close leaves no tab for it.
+func TestSessionTransitions_QuitIsReportedWithoutResidency(t *testing.T) {
+	for _, timeout := range []time.Duration{0, time.Minute} {
+		f := newSessionTransitionFixture(t, timeout)
+		f.sessions.EXPECT().Quitting(mock.Anything).Run(func(context.Context) {
+			f.tabsAtClose = append(f.tabsAtClose, f.snapshotTabs())
+		}).Once()
+		f.app.noteQuitting()
+		require.Equal(t, []int{1}, f.tabsAtClose)
+
+		f.app.snapshotService = rotatingSnapshots{f.saves, portmocks.NewMockSessionSnapshots(t)}
+		f.sessions.EXPECT().BindSnapshots(f.app.snapshotService).Once()
+		f.app.bindSessionSnapshots()
+	}
+}
+
+// rotatingSnapshots combines both snapshot ports, as the real service does.
+type rotatingSnapshots struct {
+	port.SnapshotService
+	rotation port.SessionSnapshots
+}
+
+func (s rotatingSnapshots) Seal(id entity.SessionID) port.SealedSnapshot { return s.rotation.Seal(id) }
+func (s rotatingSnapshots) Unseal()                                      { s.rotation.Unseal() }
+
 func TestSessionTransitions_DisabledResidencyKeepsExitPath(t *testing.T) {
 	for name, closeWindow := range map[string]func(*testing.T, *sessionTransitionFixture){
 		"window close": func(_ *testing.T, f *sessionTransitionFixture) { f.app.removeBrowserWindow("w1") },

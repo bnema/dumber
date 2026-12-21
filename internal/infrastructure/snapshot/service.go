@@ -53,9 +53,9 @@ type Service struct {
 	// tell that its capture may belong to another one.
 	sealed bool
 	epoch  uint64
-	// writeMu orders database writes: a save that passed its epoch check
-	// finishes before the sealed snapshot of the same session is written.
-	writeMu sync.Mutex
+	// writing holds one token and orders database writes: a save that passed its
+	// epoch check finishes before the sealed snapshot of the same session is written.
+	writing chan struct{}
 
 	// Drain boundary for the residency quiescence contract. inflight
 	// counts an executing capture/database save; lastErr records the
@@ -82,6 +82,7 @@ func NewService(
 		interval:   time.Duration(intervalMs) * time.Millisecond,
 		retries:    maxFKRetries,
 		retryDelay: fkRetryDelay,
+		writing:    make(chan struct{}, 1),
 	}
 }
 
@@ -181,14 +182,17 @@ func (f *sealedSnapshot) Flush(ctx context.Context) error {
 		return f.err
 	}
 	s := f.service
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
+	if err := s.acquireWrite(ctx); err != nil {
+		return err
+	}
+	defer s.releaseWrite()
 	return s.executeWithRetry(ctx, *f.input)
 }
 
-// Stop stops the service and saves final state, then joins an
-// already-running save within a bounded wait so shutdown observes the
-// drain barrier instead of racing it. The wait never blocks forever.
+// Stop stops the service. When the session was sealed, its final state is already
+// captured and written by the session lifecycle: Stop returns at once, because a
+// save still running may need the calling thread for its capture. Otherwise Stop
+// saves the final state, then joins a running save within a bounded wait.
 // Latching stopped also prevents any later debounce from scheduling work
 // on the dead service.
 func (s *Service) Stop(ctx context.Context) error {
@@ -201,7 +205,11 @@ func (s *Service) Stop(ctx context.Context) error {
 		s.timer = nil
 	}
 	s.stopped = true
+	sealed := s.sealed
 	s.mu.Unlock()
+	if sealed {
+		return nil
+	}
 
 	// Final save on shutdown
 	err := s.SaveNow(ctx)
@@ -330,8 +338,11 @@ func (s *Service) saveSnapshot(ctx context.Context) error {
 		return nil
 	}
 
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
+	if err := s.acquireWrite(ctx); err != nil {
+		s.failSave(epoch, err)
+		return err
+	}
+	defer s.releaseWrite()
 	if !s.inEpoch(epoch) {
 		logging.FromContext(ctx).Debug().Str("session_id", string(sessionID)).
 			Msg("dropped snapshot of a session that no longer owns the windows")
@@ -344,6 +355,17 @@ func (s *Service) saveSnapshot(ctx context.Context) error {
 
 	return nil
 }
+
+func (s *Service) acquireWrite(ctx context.Context) error {
+	select {
+	case s.writing <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (s *Service) releaseWrite() { <-s.writing }
 
 func (s *Service) inEpoch(epoch uint64) bool {
 	s.mu.Lock()
@@ -398,6 +420,9 @@ func (s *Service) Active() bool {
 	defer s.mu.Unlock()
 	if s.inflight.Load() > 0 {
 		return true
+	}
+	if s.stopped {
+		return false // Nothing can start a save anymore.
 	}
 	if s.timer != nil {
 		return true

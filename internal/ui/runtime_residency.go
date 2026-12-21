@@ -565,8 +565,9 @@ func (a *App) closeRelayAdmission() {
 	}
 }
 
-// drainForShutdownOffThread settles admission leases and persistence
-// before GTK shutdown, while the loop can still service admitted work.
+// drainForShutdownOffThread settles admission leases before GTK shutdown,
+// while the loop can still service admitted work. Unsaved session state needs
+// no wait: onShutdown captures it.
 // It runs only off the GTK thread (see Quit); every wait is bounded and
 // expiry only logs.
 func (a *App) drainForShutdownOffThread() {
@@ -584,12 +585,5 @@ func (a *App) drainForShutdownOffThread() {
 				cancel()
 			}
 		}
-	}
-	if drain, ok := a.snapshotService.(port.PersistenceDrain); ok && drain != nil {
-		drainCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		if err := drain.WaitSettled(drainCtx); err != nil {
-			logging.FromContext(context.Background()).Warn().Err(err).Msg("persistence did not settle before shutdown")
-		}
-		cancel()
 	}
 }

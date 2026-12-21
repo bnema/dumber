@@ -3136,12 +3136,12 @@ func (a *App) onShutdown(ctx context.Context) {
 	a.closeRelayAdmission()
 	a.unsubscribeResidencyQuiescence()
 
-	// Persistence drain barriers, in teardown order. The snapshot service
-	// owns debounced session writes (Stop performs the final synchronous
-	// save); the history recorder flushes synchronously on Close. All
+	// Persistence drain barriers, in teardown order. The final session state is
+	// captured here and saved in the background; ending the session after this
+	// loop waits for it. The history recorder flushes synchronously on Close. All
 	// other persistence owners are synchronous use-case calls with no
 	// background work, so no additional drain exists.
-	// Save final session state before shutdown
+	a.noteQuitting()
 	if a.snapshotService != nil {
 		if err := a.snapshotService.Stop(ctx); err != nil {
 			log.Warn().Err(err).Msg("failed to save final session state")
@@ -3934,8 +3934,8 @@ func (a *App) Quit() {
 	}
 	glibCtx := glib.MainContextDefault()
 	if glibCtx == nil || !glibCtx.IsOwner() {
-		// Off-thread quits (signals, relay threads) drain admission and
-		// persistence BEFORE entering GTK shutdown, while the loop can
+		// Off-thread quits (signals, relay threads) drain admission
+		// BEFORE entering GTK shutdown, while the loop can
 		// still service admitted work. On the GTK thread itself this wait
 		// is impossible, so shutdown relies on close-then-teardown
 		// ordering instead; the dispatched closure below never blocks.
