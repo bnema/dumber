@@ -15,6 +15,13 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func currentSession(t *testing.T, id entity.SessionID) *portmocks.MockCurrentSessionProvider {
+	t.Helper()
+	provider := portmocks.NewMockCurrentSessionProvider(t)
+	provider.EXPECT().CurrentSessionID().Return(id)
+	return provider
+}
+
 func TestSessionManagerImportsNewWindowsWithoutSpawning(t *testing.T) {
 	for _, fail := range []bool{false, true} {
 		t.Run(fmt.Sprint("creationFailure=", fail), func(t *testing.T) {
@@ -32,7 +39,7 @@ func TestSessionManagerImportsNewWindowsWithoutSpawning(t *testing.T) {
 				snapshot.EXPECT().MarkDirty().Once()
 			}
 			app := &App{
-				deps:          &Dependencies{CurrentSessionID: "live", SessionRepo: sessions, SessionStateRepo: mockSessionStateRepoWithSnapshot(t, "saved", state)},
+				deps:          &Dependencies{CurrentSession: currentSession(t, "live"), SessionRepo: sessions, SessionStateRepo: mockSessionStateRepoWithSnapshot(t, "saved", state)},
 				runtimeConfig: runtimeConfigStateForTest(&config.Config{}),
 				tabs:          entity.NewTabList(), browserWindows: map[string]*browserWindow{"old": old}, browserWindowOrder: []string{"old"},
 				lastFocusedWindowID: "old", windowForTab: map[entity.TabID]*browserWindow{oldTab.ID: old}, snapshotService: snapshot,
@@ -61,7 +68,7 @@ func TestSessionManagerImportsNewWindowsWithoutSpawning(t *testing.T) {
 			require.Same(t, oldTab, old.tabs.Find(oldTab.ID))
 			require.Same(t, old, app.windowForTab[oldTab.ID])
 			require.NotNil(t, app.tabs.Find(oldTab.ID))
-			require.Equal(t, entity.SessionID("live"), app.deps.CurrentSessionID)
+			require.Equal(t, entity.SessionID("live"), app.GetSessionID())
 			if fail {
 				require.Len(t, app.browserWindows, 1)
 			} else {
@@ -109,7 +116,7 @@ func TestRuntimeRestoreRollsBackWhenSecondWorkspaceFails(t *testing.T) {
 	old := &browserWindow{id: "old", tabs: oldTabs}
 	oldView := &component.WorkspaceView{}
 	app := &App{
-		deps:          &Dependencies{CurrentSessionID: "live", SessionRepo: sessions, SessionStateRepo: mockSessionStateRepoWithSnapshot(t, "saved", state)},
+		deps:          &Dependencies{CurrentSession: currentSession(t, "live"), SessionRepo: sessions, SessionStateRepo: mockSessionStateRepoWithSnapshot(t, "saved", state)},
 		runtimeConfig: runtimeConfigStateForTest(&config.Config{}), tabs: entity.NewTabList(),
 		browserWindows: map[string]*browserWindow{"old": old}, browserWindowOrder: []string{"old"}, lastFocusedWindowID: "old",
 		windowForTab: map[entity.TabID]*browserWindow{oldTab.ID: old}, workspaceViews: map[entity.TabID]*component.WorkspaceView{oldTab.ID: oldView},
@@ -136,7 +143,7 @@ func TestRuntimeRestoreRollsBackWhenSecondWorkspaceFails(t *testing.T) {
 	require.Equal(t, 1, app.tabs.Count())
 	require.NotNil(t, app.tabs.Find(oldTab.ID))
 	require.Equal(t, "old", app.lastFocusedWindowID)
-	require.Equal(t, entity.SessionID("live"), app.deps.CurrentSessionID)
+	require.Equal(t, entity.SessionID("live"), app.GetSessionID())
 }
 
 func TestStartupRestoreFailureLeavesEmptyInitialWindowForFallback(t *testing.T) {

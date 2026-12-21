@@ -17,12 +17,22 @@ func NewSessionLoggerAdapter() *SessionLoggerAdapter {
 	return &SessionLoggerAdapter{}
 }
 
-func (*SessionLoggerAdapter) CreateLogger(
-	_ context.Context,
+func (a *SessionLoggerAdapter) CreateLogger(
+	ctx context.Context,
 	sessionID entity.SessionID,
 	cfg port.SessionLogConfig,
 ) (zerolog.Logger, func(), error) {
-	logger, cleanup, err := corelogging.NewWithFile(
+	logger, file, err := a.CreateRotatingLogger(ctx, sessionID, cfg)
+	return logger, func() { _ = file.Close() }, err
+}
+
+// CreateRotatingLogger creates a logger whose file can follow the browser session.
+func (*SessionLoggerAdapter) CreateRotatingLogger(
+	_ context.Context,
+	sessionID entity.SessionID,
+	cfg port.SessionLogConfig,
+) (zerolog.Logger, *corelogging.SessionFile, error) {
+	logger, file, err := corelogging.NewWithSessionFile(
 		corelogging.Config{
 			Level:      corelogging.ParseLevel(cfg.Level),
 			Format:     cfg.Format,
@@ -37,7 +47,7 @@ func (*SessionLoggerAdapter) CreateLogger(
 	)
 	if err != nil {
 		fallback := corelogging.NewFromConfigValues(cfg.Level, cfg.Format)
-		return fallback, func() {}, err
+		return fallback, nil, err
 	}
-	return logger, cleanup, nil
+	return logger, file, nil
 }

@@ -34,6 +34,7 @@ type TabCoordinator struct {
 	onTabSwitched        func(ctx context.Context, target TabTarget, tab *entity.Tab)
 	onTabClosed          func(ctx context.Context, target TabTarget, tab *entity.Tab)
 	onQuit               func()
+	onLastTabClosing     func(target TabTarget)
 	onCurrentWindowEmpty func(ctx context.Context, target TabTarget)
 	onAttachPopupToTab   func(ctx context.Context, tabID entity.TabID, pane *entity.Pane, wv port.WebView) error // For popup tabs
 	onStateChanged       func()                                                                                  // For session snapshots
@@ -109,6 +110,12 @@ func (c *TabCoordinator) SetOnCurrentWindowEmpty(fn func(ctx context.Context, ta
 	c.onCurrentWindowEmpty = fn
 }
 
+// SetOnLastTabClosing sets the callback for when the only tab of a window is about
+// to close. The tab is still in its target.
+func (c *TabCoordinator) SetOnLastTabClosing(fn func(target TabTarget)) {
+	c.onLastTabClosing = fn
+}
+
 // SetMainWindow updates only the main window reference for coordinator setup.
 //
 // Deprecated: Use SetCurrentTarget for runtime targeting. This method preserves
@@ -140,6 +147,13 @@ func (c *TabCoordinator) SetOnAttachPopupToTab(fn func(ctx context.Context, tabI
 func (c *TabCoordinator) notifyStateChanged() {
 	if c.onStateChanged != nil {
 		c.onStateChanged()
+	}
+}
+
+// notifyLastTabClosing ignores a stale active ID (nil closing): no tab closes then.
+func (c *TabCoordinator) notifyLastTabClosing(target TabTarget, closing *entity.Tab) {
+	if c.onLastTabClosing != nil && closing != nil && target.Tabs.Count() == 1 {
+		c.onLastTabClosing(target)
 	}
 }
 
@@ -243,6 +257,7 @@ func (c *TabCoordinator) Close(ctx context.Context, target TabTarget) error {
 	}
 
 	closedTab := target.Tabs.Find(activeID)
+	c.notifyLastTabClosing(target, closedTab)
 	wasLast, err := c.tabsUC.Close(ctx, target.Tabs, activeID)
 	if err != nil {
 		log.Error().Err(err).Msg("failed to close tab")

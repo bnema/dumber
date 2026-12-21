@@ -249,22 +249,25 @@ func (bw *browserWindow) initSessionManager(ctx context.Context, a *App) {
 		)
 	}
 
+	openSession := sessionManagerOpenHandler(ctx, func(id entity.SessionID) error {
+		return a.restoreSessionInNewWindows(ctx, id)
+	}, func(ctx context.Context, message string, level component.ToastLevel) {
+		if bw.appToaster != nil {
+			bw.appToaster.Show(ctx, message, level)
+		}
+	})
 	bw.sessionManager = component.NewSessionManager(ctx, component.SessionManagerConfig{
 		ListSessionsUC:  listSessionsUC,
 		DeleteSessionUC: deleteSessionUC,
-		CurrentSession:  a.deps.CurrentSessionID,
+		CurrentSession:  a.GetSessionID,
 		Style:           runtimeCfg.Omnibox.Style,
 		UIScale:         runtimeCfg.DefaultUIScale,
 		OnClose: func() {
 			log.Debug().Msg("session manager closed")
 		},
-		OnOpen: sessionManagerOpenHandler(ctx, func(id entity.SessionID) error {
-			return a.restoreSessionInNewWindows(ctx, id)
-		}, func(ctx context.Context, message string, level component.ToastLevel) {
-			if bw.appToaster != nil {
-				bw.appToaster.Show(ctx, message, level)
-			}
-		}),
+		OnOpen: func(id entity.SessionID) {
+			a.afterSessionsSettled(func() { openSession(id) })
+		},
 		OnToast: func(ctx context.Context, message string, level component.ToastLevel) {
 			if bw.appToaster != nil {
 				bw.appToaster.Show(ctx, message, level)
@@ -388,6 +391,9 @@ func (a *App) removeBrowserWindow(id string) {
 	removed := a.browserWindows[id]
 	wasMainWindow := removed != nil && removed.mainWindow == a.mainWindow
 
+	if removed != nil {
+		a.noteWindowClosing(id)
+	}
 	a.removeBrowserWindowOrder(id)
 	a.releaseNativePopupsForBrowserWindow(id)
 	a.releaseBrowserWindowTabs(context.Background(), id, removed)
@@ -519,6 +525,7 @@ func (a *App) cleanupTransientBrowserWindowForDestroy(bw *browserWindow) {
 	if bw == nil {
 		return
 	}
+	a.noteWindowClosing("")
 	bw.teardownForDestroy()
 	if a.contentCoord != nil {
 		a.contentCoord.ClearPopupNamedContextsForWindow(bw.id)

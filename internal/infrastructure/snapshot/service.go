@@ -27,6 +27,9 @@ var _ port.SnapshotService = (*Service)(nil)
 // Compile-time drain boundary check.
 var _ port.PersistenceDrain = (*Service)(nil)
 
+// Compile-time session rotation check.
+var _ port.SessionSnapshots = (*Service)(nil)
+
 // Service handles debounced session state snapshots.
 type Service struct {
 	snapshotUC *usecase.SnapshotSessionUseCase
@@ -44,6 +47,15 @@ type Service struct {
 	ready   bool // true when session is persisted to DB and snapshots can be saved
 	ctx     context.Context
 	cancel  context.CancelFunc
+
+	// sealed rejects changes while no session owns the windows. epoch moves
+	// whenever the session does, so a save claimed for an earlier session can
+	// tell that its capture may belong to another one.
+	sealed bool
+	epoch  uint64
+	// writeMu orders database writes: a save that passed its epoch check
+	// finishes before the sealed snapshot of the same session is written.
+	writeMu sync.Mutex
 
 	// Drain boundary for the residency quiescence contract. inflight
 	// counts an executing capture/database save; lastErr records the
@@ -82,11 +94,16 @@ func (s *Service) Start(ctx context.Context) {
 	logging.FromContext(ctx).Debug().Dur("interval", s.interval).Msg("snapshot service started")
 }
 
-// SetReady marks the service as ready to save snapshots.
+// SetReady marks the service as ready to save snapshots of the session.
 // Call this after the session has been persisted to the database
-// to avoid FK constraint violations.
-func (s *Service) SetReady() {
+// to avoid FK constraint violations. A late call for a session that is no
+// longer the current one is ignored.
+func (s *Service) SetReady(id entity.SessionID) {
 	s.mu.Lock()
+	if s.sealed || s.provider.GetSessionID() != id {
+		s.mu.Unlock()
+		return
+	}
 	if s.timer != nil {
 		s.timer.Stop()
 		s.timer = nil
@@ -105,6 +122,68 @@ func (s *Service) SetReady() {
 			logging.FromContext(ctx).Error().Err(err).Msg("failed to save pending session snapshot after ready")
 		}
 	}()
+}
+
+// Seal implements port.SessionSnapshots. Saves scheduled or running for the
+// session are dropped, so the capture made here covers their changes.
+func (s *Service) Seal(id entity.SessionID) port.SealedSnapshot {
+	s.mu.Lock()
+	if s.sealed || s.stopped {
+		s.mu.Unlock()
+		return &sealedSnapshot{service: s}
+	}
+	unsaved := s.dirty || s.inflight.Load() > 0
+	if s.timer != nil {
+		s.timer.Stop()
+		s.timer = nil
+	}
+	s.timerGen++
+	s.epoch++
+	s.sealed = true
+	s.dirty = false
+	s.ready = false
+	s.lastErr = nil
+	s.mu.Unlock()
+
+	if !unsaved {
+		return &sealedSnapshot{service: s}
+	}
+	input, ok := s.capture(id)
+	if !ok {
+		return &sealedSnapshot{service: s, err: port.ErrSnapshotUnavailable}
+	}
+	return &sealedSnapshot{service: s, input: &input}
+}
+
+// Unseal implements port.SessionSnapshots.
+func (s *Service) Unseal() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.sealed {
+		return
+	}
+	s.epoch++
+	s.sealed = false
+}
+
+// sealedSnapshot owns the final state of one session, so writing it never
+// depends on the session the service follows by then.
+type sealedSnapshot struct {
+	service *Service
+	input   *usecase.SnapshotInput
+	err     error
+}
+
+// Flush implements port.SealedSnapshot. It does not count as service activity: the
+// session lifecycle waits for it, with its own limit.
+func (f *sealedSnapshot) Flush(ctx context.Context) error {
+	if f.input == nil {
+		return f.err
+	}
+	s := f.service
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	return s.executeWithRetry(ctx, *f.input)
 }
 
 // Stop stops the service and saves final state, then joins an
@@ -140,7 +219,20 @@ func (s *Service) Stop(ctx context.Context) error {
 func (s *Service) MarkDirty() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.stopped {
+	s.markDirtyLocked()
+}
+
+// retryLater schedules another save unless the session changed since epoch.
+func (s *Service) retryLater(epoch uint64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.epoch == epoch {
+		s.markDirtyLocked()
+	}
+}
+
+func (s *Service) markDirtyLocked() {
+	if s.stopped || s.sealed {
 		return
 	}
 	s.dirty = true
@@ -215,6 +307,7 @@ func (s *Service) saveSnapshot(ctx context.Context) error {
 	// Only clear dirty when we're actually going to save
 	s.dirty = false
 	s.lastErr = nil
+	epoch := s.epoch
 	s.inflight.Add(1)
 	s.mu.Unlock()
 
@@ -226,17 +319,57 @@ func (s *Service) saveSnapshot(ctx context.Context) error {
 	sessionID := s.provider.GetSessionID()
 
 	if sessionID == "" {
-		s.MarkDirty()
+		s.retryLater(epoch)
 		return nil
 	}
 
-	windows, activeWindowIndex := s.provider.GetWindowSnapshotState()
-	// A nil window list with no active index means the snapshot is truly unavailable,
-	// not merely empty. Keep the session dirty so a later capture can retry.
-	if windows == nil && activeWindowIndex < 0 {
-		s.MarkDirty()
+	input, ok := s.capture(sessionID)
+	if !ok {
+		s.retryLater(epoch)
 		logging.FromContext(ctx).Warn().Msg("window snapshot unavailable; keeping session snapshot dirty")
 		return nil
+	}
+
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if !s.inEpoch(epoch) {
+		logging.FromContext(ctx).Debug().Str("session_id", string(sessionID)).
+			Msg("dropped snapshot of a session that no longer owns the windows")
+		return nil
+	}
+	if err := s.executeWithRetry(ctx, input); err != nil {
+		s.failSave(epoch, err)
+		return err
+	}
+
+	return nil
+}
+
+func (s *Service) inEpoch(epoch uint64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.epoch == epoch
+}
+
+// failSave keeps the work dirty for a later retry and records why it failed,
+// unless the session changed meanwhile: its sealed snapshot owns that work.
+func (s *Service) failSave(epoch uint64, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.epoch != epoch {
+		return
+	}
+	s.dirty = true
+	s.lastErr = err
+}
+
+// capture reads the windows for one snapshot of the session. It reports false
+// when they are truly unavailable, not merely empty: a nil window list with no
+// active index.
+func (s *Service) capture(sessionID entity.SessionID) (usecase.SnapshotInput, bool) {
+	windows, activeWindowIndex := s.provider.GetWindowSnapshotState()
+	if windows == nil && activeWindowIndex < 0 {
+		return usecase.SnapshotInput{}, false
 	}
 	if windows == nil {
 		windows = make([]entity.WindowTabListState, 0)
@@ -252,14 +385,7 @@ func (s *Service) saveSnapshot(ctx context.Context) error {
 		input.ActiveWindowIndex = 0
 		input.TabList = windows[0].Tabs
 	}
-
-	if err := s.executeWithRetry(ctx, input); err != nil {
-		s.markDirty()
-		s.setTerminalError(err)
-		return err
-	}
-
-	return nil
+	return input, true
 }
 
 // Active reports whether snapshot work is outstanding: pending debounce,
@@ -321,12 +447,6 @@ func (s *Service) WaitSettled(ctx context.Context) error {
 	}
 }
 
-func (s *Service) setTerminalError(err error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.lastErr = err
-}
-
 func (s *Service) notifyIfSettled() {
 	if s.Active() {
 		return
@@ -376,12 +496,6 @@ func (s *Service) executeWithRetry(ctx context.Context, input usecase.SnapshotIn
 	}
 
 	return lastErr
-}
-
-func (s *Service) markDirty() {
-	s.mu.Lock()
-	s.dirty = true
-	s.mu.Unlock()
 }
 
 func waitForRetry(ctx context.Context, delay time.Duration) error {

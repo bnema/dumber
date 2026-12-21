@@ -25,7 +25,7 @@ type Dependencies struct {
 	RestoreSessionID       string // Session ID to restore on startup (optional)
 	StartupCrashReports    []string
 	OnFirstWebViewShown    func(context.Context)
-	OnSessionPersisted     func() // Called by main after session is persisted to DB
+	OnSessionPersisted     func(entity.SessionID) // Called by main after session is persisted to DB
 	OnCrashReportsDetected func([]string)
 
 	// Theme and color scheme management
@@ -86,7 +86,9 @@ type Dependencies struct {
 	// Session management
 	SessionStateRepo repository.SessionStateRepository
 	SessionRepo      repository.SessionRepository
-	CurrentSessionID entity.SessionID
+	CurrentSession   port.CurrentSessionProvider // nil when no browser session exists
+	SessionWindows   port.BrowserSessionWindows  // nil when no browser session exists
+	ReopenRestoreUC  *usecase.RestoreReopenedSessionUseCase
 	SnapshotUC       *usecase.SnapshotSessionUseCase
 	// SnapshotServiceFactory creates a snapshot service bound to the given window state provider.
 	// Called after the App is initialized so the App can serve as the provider.

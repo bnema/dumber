@@ -28,12 +28,16 @@ const (
 	pidFileName = "dumber.pid"
 )
 
-// BrowserSession holds the state for a running browser session.
+// BrowserSession holds the state for a running browser session. Session and
+// LogPath describe the first session of the process; Lifecycle has the current one.
 type BrowserSession struct {
 	Session    *entity.Session
 	Logger     zerolog.Logger
 	LogCleanup func()
 	LogPath    string
+
+	// Lifecycle names the current session and moves the process to the next one.
+	Lifecycle *usecase.BrowserSessionLifecycleUseCase
 
 	reportsMu        sync.RWMutex
 	crashReportPaths []string
@@ -102,19 +106,12 @@ func StartBrowserSession(
 	previous := previousProcessChecker{leases: leases, probe: processProbe}
 	lifetimeUC := usecase.NewBrowserSessionLifetimeUseCase(sessionRepo, leases)
 
-	now := time.Now()
-	pid := os.Getpid()
-	session := &entity.Session{
-		ID:        entity.SessionID(corelogging.GenerateSessionID()),
-		Type:      entity.SessionTypeBrowser,
-		StartedAt: now.UTC(),
-		ProcessID: &pid,
-	}
+	session := newBrowserSession()
 	if err := session.Validate(); err != nil {
 		return nil, ctx, err
 	}
 
-	logger, cleanup, err := sessionLoggerAdapter.CreateLogger(ctx, session.ID, port.SessionLogConfig{
+	logger, logFile, err := sessionLoggerAdapter.CreateRotatingLogger(ctx, session.ID, port.SessionLogConfig{
 		Level:         cfg.Logging.Level,
 		Format:        cfg.Logging.Format,
 		TimeFormat:    corelogging.ConsoleTimeFormat,
@@ -126,93 +123,125 @@ func StartBrowserSession(
 		log.Warn().Err(err).Msg("failed to create session logger")
 	}
 
-	// Compute and log the session log file path early so the user can
-	// copy-paste it from the console output.
-	var logPath string
-	if logDir != "" {
-		logPath = filepath.Join(logDir, corelogging.SessionFilename(string(session.ID)))
-		logger.Info().Str("log_file", logPath).Msg("session log file")
-	}
-
-	sessionCtx := corelogging.WithSessionMetadata(
-		corelogging.WithContext(context.Background(), logger),
-		string(session.ID),
-		logPath,
-	)
-
 	bs := &BrowserSession{
 		Session:    session,
 		Logger:     logger,
-		LogCleanup: cleanup,
-		LogPath:    logPath,
+		LogCleanup: func() { _ = logFile.Close() },
+	}
+	// Compute and log the session log file path early so the user can
+	// copy-paste it from the console output.
+	if logDir != "" {
+		bs.LogPath = sessionLogPath(logDir, session.ID)
+		logger.Info().Str("log_file", bs.LogPath).Msg("session log file")
 	}
 
-	var persistOnce sync.Once
-	var persistErr error
-	// lease is written once under persistOnce and read by endFn after it.
-	var lease *usecase.BrowserSessionLease
+	lifecycle := usecase.NewBrowserSessionLifecycleUseCase(lifetimeUC, &browserSessionJournal{
+		browserSession: bs,
+		logDir:         logDir,
+		logFile:        logFile,
+		logFileID:      session.ID,
+		previous:       previous,
+		cleanupUC:      cleanupUC,
+		cfg:            cfg,
+		startupLog:     log,
+	}, session, newBrowserSession)
+	bs.Lifecycle = lifecycle
 
-	persistFn := func(persistCtx context.Context) error {
-		persistOnce.Do(func() {
-			// Check for crash from previous run.
-			if logDir != "" {
-				probeCtx := context.WithoutCancel(persistCtx)
-				reports := detectPreviousCrash(probeCtx, logDir, string(session.ID), previous, &logger)
-				reports = append(reports, sweepFatalOutputs(probeCtx, logDir, os.Getpid(), string(session.ID), previous, &logger)...)
-				if len(reports) > 0 {
-					bs.SetCrashReports(reports)
-				}
+	sessionCtx := corelogging.WithSessionMetadataSource(
+		corelogging.WithContext(context.Background(), logger),
+		func() corelogging.SessionMetadata {
+			id := lifecycle.CurrentSessionID()
+			if id == "" || logDir == "" {
+				return corelogging.SessionMetadata{ID: string(id)}
 			}
+			return corelogging.SessionMetadata{ID: string(id), LogPath: sessionLogPath(logDir, id)}
+		},
+	)
 
-			saveCtx := corelogging.WithContext(context.Background(), logger)
-			began, err := lifetimeUC.Begin(saveCtx, session)
-			if err != nil {
-				persistErr = err
-				return
-			}
-			lease = began
-
-			logger.Info().
-				Str("session_id", string(session.ID)).
-				Msg("session started")
-
-			// Write PID file so next startup can detect crashes.
-			if logDir != "" {
-				writePIDFile(logDir, string(session.ID), &logger)
-			}
-
-			// Background cleanup of old sessions.
-			go runSessionCleanup(persistCtx, cleanupUC, cfg, logDir, session.ID, log)
-		})
-		return persistErr
+	persist := func(persistCtx context.Context) error {
+		return lifecycle.Activate(corelogging.WithContext(context.WithoutCancel(persistCtx), logger))
 	}
-
-	endFn := func(endCtx context.Context) error {
-		_ = persistFn(endCtx)
-		endErr := lifetimeUC.End(endCtx, session.ID, lease, time.Now())
-		lease = nil
-
-		// Remove PID file on clean shutdown.
-		if logDir != "" {
-			removePIDFile(logDir)
-		}
-		return endErr
+	bs.End = func(endCtx context.Context) error {
+		return lifecycle.Close(corelogging.WithContext(endCtx, logger))
 	}
-
-	bs.End = endFn
 
 	if deferPersist {
-		bs.Persist = persistFn
-	} else {
-		if err := persistFn(ctx); err != nil {
-			if cleanup != nil {
-				cleanup()
-			}
-			return nil, ctx, err
-		}
+		bs.Persist = persist
+	} else if err := persist(ctx); err != nil {
+		bs.LogCleanup()
+		return nil, ctx, err
 	}
 
 	return bs, sessionCtx, nil
+}
+
+func newBrowserSession() *entity.Session {
+	pid := os.Getpid()
+	return &entity.Session{
+		ID:        entity.SessionID(corelogging.GenerateSessionID()),
+		Type:      entity.SessionTypeBrowser,
+		StartedAt: time.Now().UTC(),
+		ProcessID: &pid,
+	}
+}
+
+func sessionLogPath(logDir string, id entity.SessionID) string {
+	return filepath.Join(logDir, corelogging.SessionFilename(string(id)))
+}
+
+// browserSessionJournal keeps the log file, PID file and crash reports of each
+// session of the process. The lifecycle calls it for one session at a time.
+type browserSessionJournal struct {
+	browserSession *BrowserSession
+	logDir         string
+	logFile        *corelogging.SessionFile
+	logFileID      entity.SessionID
+	previous       previousProcessChecker
+	cleanupUC      *usecase.CleanupSessionsUseCase
+	cfg            *config.Config
+	startupLog     *zerolog.Logger
+}
+
+var _ port.BrowserSessionJournal = (*browserSessionJournal)(nil)
+
+// Starting moves the log to the session's file and checks for a crash of the
+// previous run.
+func (j *browserSessionJournal) Starting(ctx context.Context, session *entity.Session) {
+	logger := corelogging.FromContext(ctx)
+	if j.logFileID != session.ID {
+		if err := j.logFile.Rotate(string(session.ID)); err != nil {
+			logger.Warn().Err(err).Str("session_id", string(session.ID)).Msg("failed to open session log file")
+		} else {
+			j.logFileID = session.ID
+		}
+	}
+	if j.logDir == "" {
+		return
+	}
+	probeCtx := context.WithoutCancel(ctx)
+	reports := detectPreviousCrash(probeCtx, j.logDir, string(session.ID), j.previous, logger)
+	reports = append(reports, sweepFatalOutputs(probeCtx, j.logDir, os.Getpid(), string(session.ID), j.previous, logger)...)
+	if len(reports) > 0 {
+		j.browserSession.SetCrashReports(reports)
+	}
+}
+
+// Started writes the PID file, so the next startup can detect a crash, and
+// cleans up old sessions in the background.
+func (j *browserSessionJournal) Started(ctx context.Context, session *entity.Session) {
+	logger := corelogging.FromContext(ctx)
+	logger.Info().Str("session_id", string(session.ID)).Msg("session started")
+	if j.logDir != "" {
+		writePIDFile(j.logDir, string(session.ID), logger)
+	}
+	go runSessionCleanup(ctx, j.cleanupUC, j.cfg, j.logDir, session.ID, j.startupLog)
+}
+
+// Ended removes the PID file: the session did not crash.
+func (j *browserSessionJournal) Ended(context.Context, *entity.Session) {
+	if j.logDir != "" {
+		removePIDFile(j.logDir)
+	}
 }
 
 // ---------------------------------------------------------------------------

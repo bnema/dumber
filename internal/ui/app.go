@@ -159,6 +159,8 @@ type App struct {
 	// residency owns the opt-in idle hold and deadline. Always non-nil
 	// after Run starts; nil beforehand (e.g. in tests without Run).
 	residency *ResidencyController
+	// settlingSessions counts sessions being ended in the background. GTK thread only.
+	settlingSessions int
 	// residencyUnsubscribe drops native quiescence subscriptions at shutdown.
 	residencyUnsubscribe []func()
 
@@ -1901,10 +1903,11 @@ func (a *App) initSnapshotService(ctx context.Context) {
 		return
 	}
 	a.snapshotService.Start(ctx)
+	a.bindSessionSnapshots()
 
 	// Set up callback for main.go to notify when session is persisted
-	a.deps.OnSessionPersisted = func() {
-		a.snapshotService.SetReady()
+	a.deps.OnSessionPersisted = func(id entity.SessionID) {
+		a.snapshotService.SetReady(id)
 	}
 
 	log.Debug().Int("interval_ms", intervalMs).Msg("snapshot service started")
@@ -1937,10 +1940,10 @@ func (a *App) initUpdateCoordinator(ctx context.Context) {
 
 // GetSessionID implements port.WindowStateProvider.
 func (a *App) GetSessionID() entity.SessionID {
-	if a.deps == nil {
+	if a.deps == nil || a.deps.CurrentSession == nil {
 		return ""
 	}
-	return a.deps.CurrentSessionID
+	return a.deps.CurrentSession.CurrentSessionID()
 }
 
 type windowSnapshotCapture struct {
@@ -3292,6 +3295,11 @@ func (a *App) initTabCoordinator(ctx context.Context) {
 		a.releaseTabWorkspace(ctx, tab)
 	})
 	a.tabCoord.SetOnStateChanged(a.MarkDirty)
+	a.tabCoord.SetOnLastTabClosing(func(target coordinator.TabTarget) {
+		if bw := a.browserWindowForTabTarget(target); bw != nil {
+			a.noteWindowClosing(bw.id)
+		}
+	})
 	// Per-window tab ownership is now enforced through explicit TabTarget.
 	// The per-window TabList (bw.tabs) is the source of truth; no scope filtering needed.
 	a.tabCoord.SetOnCurrentWindowEmpty(func(ctx context.Context, target coordinator.TabTarget) {

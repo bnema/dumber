@@ -69,7 +69,13 @@ func WithSessionMetadata(ctx context.Context, id, logPath string) context.Contex
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	return context.WithValue(ctx, sessionMetadataKey{}, SessionMetadata{ID: id, LogPath: logPath})
+	return WithSessionMetadataSource(ctx, func() SessionMetadata { return SessionMetadata{ID: id, LogPath: logPath} })
+}
+
+// WithSessionMetadataSource attaches metadata that is read at each lookup, for
+// contexts that outlive one session.
+func WithSessionMetadataSource(ctx context.Context, source func() SessionMetadata) context.Context {
+	return context.WithValue(ctx, sessionMetadataKey{}, source)
 }
 
 // SessionMetadataFromContext returns active session metadata from ctx, if present.
@@ -77,8 +83,11 @@ func SessionMetadataFromContext(ctx context.Context) (SessionMetadata, bool) {
 	if ctx == nil {
 		return SessionMetadata{}, false
 	}
-	metadata, ok := ctx.Value(sessionMetadataKey{}).(SessionMetadata)
-	return metadata, ok
+	source, ok := ctx.Value(sessionMetadataKey{}).(func() SessionMetadata)
+	if !ok || source == nil {
+		return SessionMetadata{}, false
+	}
+	return source(), true
 }
 
 type sessionLogFile struct {

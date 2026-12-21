@@ -357,8 +357,8 @@ func (_c *MockSnapshotService_SaveNow_Call) RunAndReturn(run func(ctx context.Co
 }
 
 // SetReady provides a mock function for the type MockSnapshotService
-func (_mock *MockSnapshotService) SetReady() {
-	_mock.Called()
+func (_mock *MockSnapshotService) SetReady(id entity.SessionID) {
+	_mock.Called(id)
 	return
 }
 
@@ -368,13 +368,20 @@ type MockSnapshotService_SetReady_Call struct {
 }
 
 // SetReady is a helper method to define mock.On call
-func (_e *MockSnapshotService_Expecter) SetReady() *MockSnapshotService_SetReady_Call {
-	return &MockSnapshotService_SetReady_Call{Call: _e.mock.On("SetReady")}
+//   - id entity.SessionID
+func (_e *MockSnapshotService_Expecter) SetReady(id any) *MockSnapshotService_SetReady_Call {
+	return &MockSnapshotService_SetReady_Call{Call: _e.mock.On("SetReady", id)}
 }
 
-func (_c *MockSnapshotService_SetReady_Call) Run(run func()) *MockSnapshotService_SetReady_Call {
+func (_c *MockSnapshotService_SetReady_Call) Run(run func(id entity.SessionID)) *MockSnapshotService_SetReady_Call {
 	_c.Call.Run(func(args mock.Arguments) {
-		run()
+		var arg0 entity.SessionID
+		if args[0] != nil {
+			arg0 = args[0].(entity.SessionID)
+		}
+		run(
+			arg0,
+		)
 	})
 	return _c
 }
@@ -384,7 +391,7 @@ func (_c *MockSnapshotService_SetReady_Call) Return() *MockSnapshotService_SetRe
 	return _c
 }
 
-func (_c *MockSnapshotService_SetReady_Call) RunAndReturn(run func()) *MockSnapshotService_SetReady_Call {
+func (_c *MockSnapshotService_SetReady_Call) RunAndReturn(run func(id entity.SessionID)) *MockSnapshotService_SetReady_Call {
 	_c.Run(run)
 	return _c
 }

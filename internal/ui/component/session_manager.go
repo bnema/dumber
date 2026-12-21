@@ -49,7 +49,7 @@ type SessionManager struct {
 	// Dependencies
 	listSessionsUC  *usecase.ListSessionsUseCase
 	deleteSessionUC *usecase.DeleteSessionUseCase
-	currentSession  entity.SessionID
+	currentSession  func() entity.SessionID
 
 	// Callbacks
 	onClose func()
@@ -78,12 +78,19 @@ type SessionManager struct {
 type SessionManagerConfig struct {
 	ListSessionsUC  *usecase.ListSessionsUseCase
 	DeleteSessionUC *usecase.DeleteSessionUseCase
-	CurrentSession  entity.SessionID
+	CurrentSession  func() entity.SessionID // read at each use: it changes with the session
 	UIScale         float64
 	Style           string
 	OnClose         func()
 	OnOpen          func(sessionID entity.SessionID)
 	OnToast         func(ctx context.Context, message string, level ToastLevel)
+}
+
+func (sm *SessionManager) currentSessionID() entity.SessionID {
+	if sm.currentSession == nil {
+		return ""
+	}
+	return sm.currentSession()
 }
 
 // NewSessionManager creates a new SessionManager component.
@@ -441,7 +448,7 @@ func (sm *SessionManager) loadSessions() {
 		return
 	}
 
-	output, err := sm.listSessionsUC.Execute(sm.ctx, sm.currentSession, SessionManagerListDefaults.MaxResults)
+	output, err := sm.listSessionsUC.Execute(sm.ctx, sm.currentSessionID(), SessionManagerListDefaults.MaxResults)
 	if err != nil {
 		log.Error().Err(err).Msg("failed to list sessions")
 		return
@@ -982,7 +989,7 @@ func (sm *SessionManager) deleteSelected() {
 	go func() {
 		err := sm.deleteSessionUC.Execute(sm.ctx, usecase.DeleteSessionInput{
 			SessionID:        sessionID,
-			CurrentSessionID: sm.currentSession,
+			CurrentSessionID: sm.currentSessionID(),
 		})
 
 		cb := glib.SourceFunc(func(_ uintptr) bool {
