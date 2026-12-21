@@ -164,6 +164,10 @@ func (r *sessionCommandSessionRepo) GetRecent(_ context.Context, limit int) ([]*
 	return out, nil
 }
 
+func (*sessionCommandSessionRepo) GetRecentBrowser(context.Context, entity.BrowserProfile, int) ([]*entity.Session, error) {
+	return nil, nil
+}
+
 func (*sessionCommandSessionRepo) MarkEndedAtLastActivity(context.Context, entity.SessionID) (bool, error) {
 	return false, nil
 }

@@ -178,3 +178,24 @@ func TestStartupRestoreFailureLeavesEmptyInitialWindowForFallback(t *testing.T) 
 	// The fallback targets the retained empty shell, not a half-imported window.
 	require.Same(t, first, app.lastFocusedBrowserWindow())
 }
+
+func TestCreateInitialTab_ShowsTheStateAutoRestoreLoaded(t *testing.T) {
+	saved := entity.NewTabList()
+	saved.Add(entity.NewTab("saved-tab", "saved-ws", entity.NewPane("saved-pane")))
+	state := entity.SnapshotFromWindowTabLists("saved", []entity.WindowTabListState{{Tabs: saved}}, 0, time.Now())
+	window := &browserWindow{id: "initial", tabs: entity.NewTabList()}
+	app := &App{
+		// The session may be deleted by now: it is not read again.
+		deps:          &Dependencies{RestoreState: state, SessionStateRepo: repomocks.NewMockSessionStateRepository(t)},
+		runtimeConfig: runtimeConfigStateForTest(&config.Config{}), tabs: entity.NewTabList(),
+		browserWindows: map[string]*browserWindow{"initial": window}, browserWindowOrder: []string{"initial"}, lastFocusedWindowID: "initial",
+		windowForTab: map[entity.TabID]*browserWindow{}, workspaceViews: map[entity.TabID]*component.WorkspaceView{},
+	}
+	app.workspaceViewCreateOverride = func(_ context.Context, tab *entity.Tab) bool {
+		app.workspaceViews[tab.ID] = &component.WorkspaceView{}
+		return true
+	}
+	app.createInitialTab(context.Background())
+	require.Equal(t, 1, window.tabs.Count())
+	require.Len(t, app.workspaceViews, 1)
+}

@@ -52,7 +52,7 @@ func newReopenFixture(t *testing.T) *reopenFixture {
 		windows = append(windows, entity.WindowTabListState{Tabs: tabs})
 	}
 	sessions := repomocks.NewMockSessionRepository(t)
-	sessions.EXPECT().GetRecent(mock.Anything, mock.Anything).
+	sessions.EXPECT().GetRecentBrowser(mock.Anything, entity.BrowserProfileDefault, mock.Anything).
 		Return([]*entity.Session{{ID: "closed", Type: entity.SessionTypeBrowser, EndedAt: &ended}}, nil).Maybe()
 	states := repomocks.NewMockSessionStateRepository(t)
 	states.EXPECT().GetSnapshot(mock.Anything, entity.SessionID("closed")).
@@ -62,7 +62,7 @@ func newReopenFixture(t *testing.T) *reopenFixture {
 	sessions.EXPECT().ListActiveBrowser(mock.Anything).Return(nil, nil).Maybe()
 	f.app.deps.AutoRestoreUC = usecase.NewAutoRestoreSessionUseCase(f.sessions, current,
 		usecase.NewCleanupSessionsUseCase(sessions, nil, portmocks.NewMockSessionLeaseStore(t)),
-		usecase.NewGetLastRestorableSessionUseCase(sessions, states))
+		usecase.NewGetLastRestorableSessionUseCase(sessions, states), entity.BrowserProfileDefault)
 
 	cfg := &config.Config{}
 	cfg.Session.AutoRestore = true

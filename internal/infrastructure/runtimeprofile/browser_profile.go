@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+
+	"bnema.dev/dumber/internal/domain/entity"
 )
 
 var instanceNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$`)
@@ -27,6 +29,7 @@ func (p Profile) WithBrowserProfile(name, runtimeBase string) (Profile, error) {
 	}
 	p.InstanceRoot = filepath.Join(p.EnginePaths.RootDir, "profiles", name)
 	p.InstanceAppIDSuffix = "profile-" + name
+	p.BrowserProfile = entity.NamedBrowserProfile(name)
 	p.IPC.RuntimeDir = filepath.Join(runtimeBase, "dumber", "profiles", name)
 	p.IPC.BrowserLaunchSocket = filepath.Join(p.IPC.RuntimeDir, browserLaunchSocketName)
 	if len(p.IPC.BrowserLaunchSocket) >= devIPCSocketPathLimit {
@@ -52,6 +55,7 @@ func (p Profile) WithEphemeralBrowserProfile(runtimeBase string) (Profile, error
 	p.InstanceRoot = filepath.Join(runtimeBase, "dumber", key)
 	p.InstanceAppIDSuffix = key
 	p.Ephemeral = true
+	p.BrowserProfile = entity.BrowserProfileEphemeral
 	p.IPC.RuntimeDir = p.InstanceRoot
 	p.IPC.BrowserLaunchSocket = filepath.Join(p.IPC.RuntimeDir, browserLaunchSocketName)
 	if len(p.IPC.BrowserLaunchSocket) >= devIPCSocketPathLimit {

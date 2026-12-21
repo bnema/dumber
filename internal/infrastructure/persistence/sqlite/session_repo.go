@@ -43,6 +43,8 @@ func (r *sessionRepo) Save(ctx context.Context, session *entity.Session) error {
 		StartedAt: session.StartedAt.UTC(),
 		EndedAt:   endedAt,
 		ProcessID: processID,
+
+		BrowserProfile: string(session.Profile),
 	})
 }
 
@@ -84,6 +86,17 @@ func (r *sessionRepo) GetRecent(ctx context.Context, limit int) ([]*entity.Sessi
 		limit = -1
 	}
 	rows, err := r.queries.GetRecentSessions(ctx, int64(limit))
+	if err != nil {
+		return nil, err
+	}
+	return sessionsFromRows(rows), nil
+}
+
+func (r *sessionRepo) GetRecentBrowser(ctx context.Context, profile entity.BrowserProfile, limit int) ([]*entity.Session, error) {
+	rows, err := r.queries.GetRecentBrowserSessionsByProfile(ctx, sqlc.GetRecentBrowserSessionsByProfileParams{
+		BrowserProfile: string(profile),
+		Limit:          int64(limit),
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -163,5 +176,6 @@ func sessionFromRow(row sqlc.Session) *entity.Session {
 		StartedAt: row.StartedAt.UTC(),
 		EndedAt:   endedAt,
 		ProcessID: processID,
+		Profile:   entity.BrowserProfile(row.BrowserProfile),
 	}
 }

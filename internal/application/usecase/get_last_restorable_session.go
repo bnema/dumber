@@ -16,6 +16,7 @@ const (
 // GetLastRestorableSessionUseCase finds the most recent session that can be auto-restored.
 // A session is restorable if:
 //   - It is not the current session
+//   - It used the same browser profile, and that profile is not a temporary one
 //   - It is not actively running (has ended or crashed without lock file)
 //   - It has a valid snapshot with at least one tab
 type GetLastRestorableSessionUseCase struct {
@@ -38,6 +39,8 @@ func NewGetLastRestorableSessionUseCase(
 type GetLastRestorableSessionInput struct {
 	// ExcludeSessionID is the current session ID to exclude from results.
 	ExcludeSessionID entity.SessionID
+	// Profile is the browser profile the session must have used.
+	Profile entity.BrowserProfile
 }
 
 // GetLastRestorableSessionOutput contains the found restorable session, if any.
@@ -55,8 +58,11 @@ func (uc *GetLastRestorableSessionUseCase) Execute(
 	input GetLastRestorableSessionInput,
 ) (*GetLastRestorableSessionOutput, error) {
 	log := logging.FromContext(ctx)
+	if !input.Profile.AllowsAutoRestore() {
+		return &GetLastRestorableSessionOutput{}, nil
+	}
 
-	sessions, err := uc.sessionRepo.GetRecent(ctx, maxSessionsToCheck)
+	sessions, err := uc.sessionRepo.GetRecentBrowser(ctx, input.Profile, maxSessionsToCheck)
 	if err != nil {
 		return nil, err
 	}

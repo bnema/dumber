@@ -57,7 +57,7 @@ func (q *Queries) DeleteSession(ctx context.Context, id string) error {
 }
 
 const GetActiveBrowserSession = `-- name: GetActiveBrowserSession :one
-SELECT id, type, started_at, ended_at, process_id FROM sessions
+SELECT id, type, started_at, ended_at, process_id, browser_profile FROM sessions
 WHERE type = 'browser' AND ended_at IS NULL
 ORDER BY started_at DESC
 LIMIT 1
@@ -72,12 +72,55 @@ func (q *Queries) GetActiveBrowserSession(ctx context.Context) (Session, error) 
 		&i.StartedAt,
 		&i.EndedAt,
 		&i.ProcessID,
+		&i.BrowserProfile,
 	)
 	return i, err
 }
 
+const GetRecentBrowserSessionsByProfile = `-- name: GetRecentBrowserSessionsByProfile :many
+SELECT id, type, started_at, ended_at, process_id, browser_profile FROM sessions
+WHERE type = 'browser' AND browser_profile = ?
+ORDER BY started_at DESC
+LIMIT ?
+`
+
+type GetRecentBrowserSessionsByProfileParams struct {
+	BrowserProfile string `json:"browser_profile"`
+	Limit          int64  `json:"limit"`
+}
+
+func (q *Queries) GetRecentBrowserSessionsByProfile(ctx context.Context, arg GetRecentBrowserSessionsByProfileParams) ([]Session, error) {
+	rows, err := q.db.QueryContext(ctx, GetRecentBrowserSessionsByProfile, arg.BrowserProfile, arg.Limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Session{}
+	for rows.Next() {
+		var i Session
+		if err := rows.Scan(
+			&i.ID,
+			&i.Type,
+			&i.StartedAt,
+			&i.EndedAt,
+			&i.ProcessID,
+			&i.BrowserProfile,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const GetRecentSessions = `-- name: GetRecentSessions :many
-SELECT id, type, started_at, ended_at, process_id FROM sessions
+SELECT id, type, started_at, ended_at, process_id, browser_profile FROM sessions
 ORDER BY started_at DESC
 LIMIT ?
 `
@@ -97,6 +140,7 @@ func (q *Queries) GetRecentSessions(ctx context.Context, limit int64) ([]Session
 			&i.StartedAt,
 			&i.EndedAt,
 			&i.ProcessID,
+			&i.BrowserProfile,
 		); err != nil {
 			return nil, err
 		}
@@ -112,7 +156,7 @@ func (q *Queries) GetRecentSessions(ctx context.Context, limit int64) ([]Session
 }
 
 const GetSessionByID = `-- name: GetSessionByID :one
-SELECT id, type, started_at, ended_at, process_id FROM sessions WHERE id = ? LIMIT 1
+SELECT id, type, started_at, ended_at, process_id, browser_profile FROM sessions WHERE id = ? LIMIT 1
 `
 
 func (q *Queries) GetSessionByID(ctx context.Context, id string) (Session, error) {
@@ -124,21 +168,23 @@ func (q *Queries) GetSessionByID(ctx context.Context, id string) (Session, error
 		&i.StartedAt,
 		&i.EndedAt,
 		&i.ProcessID,
+		&i.BrowserProfile,
 	)
 	return i, err
 }
 
 const InsertSession = `-- name: InsertSession :exec
-INSERT INTO sessions (id, type, started_at, ended_at, process_id)
-VALUES (?, ?, ?, ?, ?)
+INSERT INTO sessions (id, type, started_at, ended_at, process_id, browser_profile)
+VALUES (?, ?, ?, ?, ?, ?)
 `
 
 type InsertSessionParams struct {
-	ID        string        `json:"id"`
-	Type      string        `json:"type"`
-	StartedAt time.Time     `json:"started_at"`
-	EndedAt   sql.NullTime  `json:"ended_at"`
-	ProcessID sql.NullInt64 `json:"process_id"`
+	ID             string        `json:"id"`
+	Type           string        `json:"type"`
+	StartedAt      time.Time     `json:"started_at"`
+	EndedAt        sql.NullTime  `json:"ended_at"`
+	ProcessID      sql.NullInt64 `json:"process_id"`
+	BrowserProfile string        `json:"browser_profile"`
 }
 
 func (q *Queries) InsertSession(ctx context.Context, arg InsertSessionParams) error {
@@ -148,12 +194,13 @@ func (q *Queries) InsertSession(ctx context.Context, arg InsertSessionParams) er
 		arg.StartedAt,
 		arg.EndedAt,
 		arg.ProcessID,
+		arg.BrowserProfile,
 	)
 	return err
 }
 
 const ListActiveBrowserSessions = `-- name: ListActiveBrowserSessions :many
-SELECT id, type, started_at, ended_at, process_id FROM sessions
+SELECT id, type, started_at, ended_at, process_id, browser_profile FROM sessions
 WHERE type = 'browser' AND ended_at IS NULL
 ORDER BY started_at DESC
 `
@@ -173,6 +220,7 @@ func (q *Queries) ListActiveBrowserSessions(ctx context.Context) ([]Session, err
 			&i.StartedAt,
 			&i.EndedAt,
 			&i.ProcessID,
+			&i.BrowserProfile,
 		); err != nil {
 			return nil, err
 		}

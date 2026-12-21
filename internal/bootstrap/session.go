@@ -80,14 +80,14 @@ func ResolveLogDir(cfg *config.Config) string {
 	return ""
 }
 
-// StartBrowserSession creates and persists a browser session.
-// It checks for previous crashes via PID file, creates the session log,
-// and sets up cleanup.
+// StartBrowserSession creates a browser session and its log. Persist saves it, checks
+// for a crash of the previous run and cleans up old sessions, so what is restored must
+// be loaded before. profile is the one every session of the process uses.
 func StartBrowserSession(
 	ctx context.Context,
 	cfg *config.Config,
 	sessionRepo repository.SessionRepository,
-	deferPersist bool,
+	profile entity.BrowserProfile,
 ) (*BrowserSession, context.Context, error) {
 	log := corelogging.FromContext(ctx)
 	if sessionRepo == nil {
@@ -108,7 +108,8 @@ func StartBrowserSession(
 	previous := previousProcessChecker{leases: leases, probe: processProbe}
 	lifetimeUC := usecase.NewBrowserSessionLifetimeUseCase(sessionRepo, leases)
 
-	session := newBrowserSession()
+	newSession := func() *entity.Session { return newBrowserSession(profile) }
+	session := newSession()
 	if err := session.Validate(); err != nil {
 		return nil, ctx, err
 	}
@@ -147,7 +148,7 @@ func StartBrowserSession(
 		cleanupUC:      cleanupUC,
 		cfg:            cfg,
 		startupLog:     log,
-	}, session, newBrowserSession)
+	}, session, newSession)
 	bs.Lifecycle = lifecycle
 
 	sessionCtx := corelogging.WithSessionMetadataSource(
@@ -161,30 +162,24 @@ func StartBrowserSession(
 		},
 	)
 
-	persist := func(persistCtx context.Context) error {
+	bs.Persist = func(persistCtx context.Context) error {
 		return lifecycle.Activate(corelogging.WithContext(context.WithoutCancel(persistCtx), logger))
 	}
 	bs.End = func(endCtx context.Context) error {
 		return lifecycle.Close(corelogging.WithContext(endCtx, logger))
 	}
 
-	if deferPersist {
-		bs.Persist = persist
-	} else if err := persist(ctx); err != nil {
-		bs.LogCleanup()
-		return nil, ctx, err
-	}
-
 	return bs, sessionCtx, nil
 }
 
-func newBrowserSession() *entity.Session {
+func newBrowserSession(profile entity.BrowserProfile) *entity.Session {
 	pid := os.Getpid()
 	return &entity.Session{
 		ID:        entity.SessionID(corelogging.GenerateSessionID()),
 		Type:      entity.SessionTypeBrowser,
 		StartedAt: time.Now().UTC(),
 		ProcessID: &pid,
+		Profile:   profile,
 	}
 }
 
@@ -203,6 +198,7 @@ type browserSessionJournal struct {
 	cleanupUC      *usecase.CleanupSessionsUseCase
 	cfg            *config.Config
 	startupLog     *zerolog.Logger
+	cleaned        bool
 }
 
 var _ port.BrowserSessionJournal = (*browserSessionJournal)(nil)
@@ -229,14 +225,19 @@ func (j *browserSessionJournal) Starting(ctx context.Context, session *entity.Se
 	}
 }
 
-// Started writes the PID file, so the next startup can detect a crash, and
-// cleans up old sessions in the background.
+// Started writes the PID file, so the next startup can detect a crash. The first
+// session of the process also cleans up old sessions in the background. A later one
+// must not: its window may be about to restore one of them.
 func (j *browserSessionJournal) Started(ctx context.Context, session *entity.Session) {
 	logger := corelogging.FromContext(ctx)
 	logger.Info().Str("session_id", string(session.ID)).Msg("session started")
 	if j.logDir != "" {
 		writePIDFile(j.logDir, string(session.ID), logger)
 	}
+	if j.cleaned {
+		return
+	}
+	j.cleaned = true
 	go runSessionCleanup(ctx, j.cleanupUC, j.cfg, j.logDir, session.ID, j.startupLog)
 }
 

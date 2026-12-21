@@ -26,7 +26,7 @@ func TestBrowserSessionRotatesWithinOneProcess(t *testing.T) {
 	t.Cleanup(func() { _ = db.Close() })
 	repo := sqlite.NewSessionRepository(db)
 
-	bs, ctx, err := StartBrowserSession(t.Context(), cfg, repo, true)
+	bs, ctx, err := StartBrowserSession(t.Context(), cfg, repo, entity.BrowserProfileDefault)
 	require.NoError(t, err)
 	require.NoError(t, bs.Persist(ctx))
 	first := bs.Session.ID

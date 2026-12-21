@@ -23,6 +23,7 @@ func TestAutoRestoreSession(t *testing.T) {
 	closed := entity.SnapshotFromWindowTabLists("closed", []entity.WindowTabListState{{Tabs: tabs}}, 0, ended)
 	require.Empty(t, closed.Tabs, "snapshots keep their tabs per window")
 
+	work := entity.NamedBrowserProfile("work")
 	type fixture struct {
 		windows  *portmocks.MockBrowserSessionWindows
 		sessions *repomocks.MockSessionRepository
@@ -41,7 +42,7 @@ func TestAutoRestoreSession(t *testing.T) {
 		current.EXPECT().CurrentSessionID().Return("new").Maybe()
 		f.uc = usecase.NewAutoRestoreSessionUseCase(f.windows, current,
 			usecase.NewCleanupSessionsUseCase(f.sessions, nil, f.leases),
-			usecase.NewGetLastRestorableSessionUseCase(f.sessions, f.states))
+			usecase.NewGetLastRestorableSessionUseCase(f.sessions, f.states), work)
 		return f
 	}
 	current := &entity.Session{ID: "new", Type: entity.SessionTypeBrowser}
@@ -50,7 +51,7 @@ func TestAutoRestoreSession(t *testing.T) {
 		f := setup(t)
 		settled := f.windows.EXPECT().AwaitSettled(ctx).Return(nil).Once()
 		listed := f.sessions.EXPECT().ListActiveBrowser(ctx).Return([]*entity.Session{current}, nil).Once().NotBefore(settled)
-		f.sessions.EXPECT().GetRecent(ctx, 10).Return([]*entity.Session{
+		f.sessions.EXPECT().GetRecentBrowser(ctx, work, 10).Return([]*entity.Session{
 			current,
 			{ID: "empty", Type: entity.SessionTypeBrowser, EndedAt: &ended},
 			{ID: "closed", Type: entity.SessionTypeBrowser, EndedAt: &ended},
@@ -73,7 +74,7 @@ func TestAutoRestoreSession(t *testing.T) {
 		f.leases.EXPECT().Remove(ctx, crashed.ID).Return(nil).Once()
 		f.sessions.EXPECT().MarkEndedAtLastActivity(ctx, crashed.ID).
 			RunAndReturn(func(context.Context, entity.SessionID) (bool, error) { crashed.EndedAt = &ended; return true, nil }).Once()
-		f.sessions.EXPECT().GetRecent(ctx, 10).Return([]*entity.Session{current, crashed}, nil).Once()
+		f.sessions.EXPECT().GetRecentBrowser(ctx, work, 10).Return([]*entity.Session{current, crashed}, nil).Once()
 		f.states.EXPECT().GetSnapshot(ctx, crashed.ID).Return(closed, nil).Once()
 
 		state, err := f.uc.Execute(ctx)
@@ -85,7 +86,7 @@ func TestAutoRestoreSession(t *testing.T) {
 		f := setup(t)
 		f.windows.EXPECT().AwaitSettled(ctx).Return(nil).Once()
 		f.sessions.EXPECT().ListActiveBrowser(ctx).Return([]*entity.Session{current}, nil).Once()
-		f.sessions.EXPECT().GetRecent(ctx, 10).Return([]*entity.Session{current}, nil).Once()
+		f.sessions.EXPECT().GetRecentBrowser(ctx, work, 10).Return([]*entity.Session{current}, nil).Once()
 
 		state, err := f.uc.Execute(ctx)
 		require.NoError(t, err)
@@ -105,5 +106,18 @@ func TestAutoRestoreSession(t *testing.T) {
 		f.sessions.EXPECT().ListActiveBrowser(ctx).Return(nil, busy).Once()
 		_, err := f.uc.Execute(ctx)
 		require.ErrorIs(t, err, busy)
+	})
+
+	t.Run("never restores into a temporary profile", func(t *testing.T) {
+		sessions, states := repomocks.NewMockSessionRepository(t), repomocks.NewMockSessionStateRepository(t)
+		last := usecase.NewGetLastRestorableSessionUseCase(sessions, states)
+		uc := usecase.NewAutoRestoreSessionUseCase(portmocks.NewMockBrowserSessionWindows(t), portmocks.NewMockCurrentSessionProvider(t),
+			usecase.NewCleanupSessionsUseCase(sessions, nil, portmocks.NewMockSessionLeaseStore(t)), last, entity.BrowserProfileEphemeral)
+		state, err := uc.Execute(ctx)
+		require.NoError(t, err)
+		require.Nil(t, state)
+		output, err := last.Execute(ctx, usecase.GetLastRestorableSessionInput{Profile: entity.BrowserProfileEphemeral})
+		require.NoError(t, err)
+		require.Nil(t, output.State)
 	})
 }

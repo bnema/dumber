@@ -606,6 +606,15 @@ func (r *LazySessionRepository) GetRecent(ctx context.Context, limit int) ([]*en
 	return r.repo.GetRecent(ctx, limit)
 }
 
+func (r *LazySessionRepository) GetRecentBrowser(
+	ctx context.Context, profile entity.BrowserProfile, limit int,
+) ([]*entity.Session, error) {
+	if err := r.init(ctx); err != nil {
+		return nil, err
+	}
+	return r.repo.GetRecentBrowser(ctx, profile, limit)
+}
+
 func (r *LazySessionRepository) MarkEnded(ctx context.Context, id entity.SessionID, endedAt time.Time) error {
 	if err := r.init(ctx); err != nil {
 		return err

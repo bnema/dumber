@@ -17,7 +17,7 @@ func TestGetLastRestorableSessionUseCase_NoSessions(t *testing.T) {
 	sessionRepo := repomocks.NewMockSessionRepository(t)
 	stateRepo := repomocks.NewMockSessionStateRepository(t)
 
-	sessionRepo.EXPECT().GetRecent(ctx, 10).Return([]*entity.Session{}, nil)
+	sessionRepo.EXPECT().GetRecentBrowser(ctx, entity.BrowserProfileDefault, 10).Return([]*entity.Session{}, nil)
 
 	uc := usecase.NewGetLastRestorableSessionUseCase(sessionRepo, stateRepo)
 
@@ -49,7 +49,7 @@ func TestGetLastRestorableSessionUseCase_OnlyCurrentSession(t *testing.T) {
 		},
 	}
 
-	sessionRepo.EXPECT().GetRecent(ctx, 10).Return(sessions, nil)
+	sessionRepo.EXPECT().GetRecentBrowser(ctx, entity.BrowserProfileDefault, 10).Return(sessions, nil)
 
 	uc := usecase.NewGetLastRestorableSessionUseCase(sessionRepo, stateRepo)
 
@@ -78,7 +78,7 @@ func TestGetLastRestorableSessionUseCase_SkipsCLISessions(t *testing.T) {
 		},
 	}
 
-	sessionRepo.EXPECT().GetRecent(ctx, 10).Return(sessions, nil)
+	sessionRepo.EXPECT().GetRecentBrowser(ctx, entity.BrowserProfileDefault, 10).Return(sessions, nil)
 
 	uc := usecase.NewGetLastRestorableSessionUseCase(sessionRepo, stateRepo)
 
@@ -107,7 +107,7 @@ func TestGetLastRestorableSessionUseCase_SkipsActiveSessions(t *testing.T) {
 		},
 	}
 
-	sessionRepo.EXPECT().GetRecent(ctx, 10).Return(sessions, nil)
+	sessionRepo.EXPECT().GetRecentBrowser(ctx, entity.BrowserProfileDefault, 10).Return(sessions, nil)
 
 	uc := usecase.NewGetLastRestorableSessionUseCase(sessionRepo, stateRepo)
 
@@ -137,7 +137,7 @@ func TestGetLastRestorableSessionUseCase_SkipsNoSnapshot(t *testing.T) {
 		},
 	}
 
-	sessionRepo.EXPECT().GetRecent(ctx, 10).Return(sessions, nil)
+	sessionRepo.EXPECT().GetRecentBrowser(ctx, entity.BrowserProfileDefault, 10).Return(sessions, nil)
 	stateRepo.EXPECT().GetSnapshot(ctx, sessionID).Return(nil, nil) // No snapshot
 
 	uc := usecase.NewGetLastRestorableSessionUseCase(sessionRepo, stateRepo)
@@ -175,7 +175,7 @@ func TestGetLastRestorableSessionUseCase_SkipsEmptyTabs(t *testing.T) {
 		SavedAt:   time.Now(),
 	}
 
-	sessionRepo.EXPECT().GetRecent(ctx, 10).Return(sessions, nil)
+	sessionRepo.EXPECT().GetRecentBrowser(ctx, entity.BrowserProfileDefault, 10).Return(sessions, nil)
 	stateRepo.EXPECT().GetSnapshot(ctx, sessionID).Return(emptyState, nil)
 
 	uc := usecase.NewGetLastRestorableSessionUseCase(sessionRepo, stateRepo)
@@ -227,7 +227,7 @@ func TestGetLastRestorableSessionUseCase_ReturnsEndedSession(t *testing.T) {
 		SavedAt: time.Now(),
 	}
 
-	sessionRepo.EXPECT().GetRecent(ctx, 10).Return(sessions, nil)
+	sessionRepo.EXPECT().GetRecentBrowser(ctx, entity.BrowserProfileDefault, 10).Return(sessions, nil)
 	stateRepo.EXPECT().GetSnapshot(ctx, sessionID).Return(validState, nil)
 
 	uc := usecase.NewGetLastRestorableSessionUseCase(sessionRepo, stateRepo)
@@ -282,7 +282,7 @@ func TestGetLastRestorableSessionUseCase_ReturnsCrashedSession(t *testing.T) {
 		SavedAt: time.Now(),
 	}
 
-	sessionRepo.EXPECT().GetRecent(ctx, 10).Return(sessions, nil)
+	sessionRepo.EXPECT().GetRecentBrowser(ctx, entity.BrowserProfileDefault, 10).Return(sessions, nil)
 	stateRepo.EXPECT().GetSnapshot(ctx, sessionID).Return(validState, nil)
 
 	uc := usecase.NewGetLastRestorableSessionUseCase(sessionRepo, stateRepo)
@@ -332,7 +332,7 @@ func TestGetLastRestorableSessionUseCase_ReturnsMostRecent(t *testing.T) {
 		SavedAt: time.Now(),
 	}
 
-	sessionRepo.EXPECT().GetRecent(ctx, 10).Return(sessions, nil)
+	sessionRepo.EXPECT().GetRecentBrowser(ctx, entity.BrowserProfileDefault, 10).Return(sessions, nil)
 	stateRepo.EXPECT().GetSnapshot(ctx, recentID).Return(recentState, nil)
 	// Note: GetSnapshot for olderID should NOT be called since we return first match
 
@@ -380,7 +380,7 @@ func TestGetLastRestorableSessionUseCase_SkipsFirstIfNoSnapshot(t *testing.T) {
 		SavedAt: time.Now(),
 	}
 
-	sessionRepo.EXPECT().GetRecent(ctx, 10).Return(sessions, nil)
+	sessionRepo.EXPECT().GetRecentBrowser(ctx, entity.BrowserProfileDefault, 10).Return(sessions, nil)
 	stateRepo.EXPECT().GetSnapshot(ctx, noSnapID).Return(nil, nil) // No snapshot
 	stateRepo.EXPECT().GetSnapshot(ctx, goodID).Return(goodState, nil)
 
