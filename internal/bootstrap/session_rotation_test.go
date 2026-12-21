@@ -57,7 +57,8 @@ func TestBrowserSessionRotatesWithinOneProcess(t *testing.T) {
 	require.NoError(t, bs.Lifecycle.Settle(ctx))
 	requireCurrent("")
 
-	second := bs.Lifecycle.Resume()
+	require.True(t, bs.Lifecycle.Resume())
+	second := bs.Lifecycle.CurrentSessionID()
 	require.NotEqual(t, first, second)
 	require.NoError(t, bs.Lifecycle.Activate(ctx))
 	requireCurrent(second)

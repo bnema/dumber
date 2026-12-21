@@ -169,6 +169,7 @@ packages:
       SessionSnapshots: {}
       SealedSnapshot: {}
       BrowserSessionJournal: {}
+      BrowserSessionWindows: {}
       BrowserWindowOpener: {}
       BrowserLaunchRelay: {}
       ImageDataResolver: {}

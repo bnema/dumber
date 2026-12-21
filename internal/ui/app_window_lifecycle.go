@@ -13,6 +13,15 @@ import (
 )
 
 func (a *App) createBrowserWindow(ctx context.Context, initialURL string) (*browserWindow, error) {
+	a.noteWindowOpening()
+	created, err := a.buildBrowserWindow(ctx, initialURL)
+	if err != nil {
+		a.noteWindowClosing("")
+	}
+	return created, err
+}
+
+func (a *App) buildBrowserWindow(ctx context.Context, initialURL string) (*browserWindow, error) {
 	log := logging.FromContext(ctx)
 	log.Debug().
 		Str("url_host", logging.SafeURLHost(initialURL)).

@@ -388,6 +388,9 @@ func (a *App) removeBrowserWindow(id string) {
 	removed := a.browserWindows[id]
 	wasMainWindow := removed != nil && removed.mainWindow == a.mainWindow
 
+	if removed != nil {
+		a.noteWindowClosing(id)
+	}
 	a.removeBrowserWindowOrder(id)
 	a.releaseNativePopupsForBrowserWindow(id)
 	a.releaseBrowserWindowTabs(context.Background(), id, removed)
@@ -519,6 +522,7 @@ func (a *App) cleanupTransientBrowserWindowForDestroy(bw *browserWindow) {
 	if bw == nil {
 		return
 	}
+	a.noteWindowClosing("")
 	bw.teardownForDestroy()
 	if a.contentCoord != nil {
 		a.contentCoord.ClearPopupNamedContextsForWindow(bw.id)

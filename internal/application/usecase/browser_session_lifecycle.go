@@ -11,6 +11,14 @@ import (
 	"bnema.dev/dumber/internal/logging"
 )
 
+const (
+	// sessionSettleLimit bounds how long ending a session may delay idle expiry.
+	sessionSettleLimit = 5 * time.Second
+	// sessionCloseWait bounds how long process exit waits for store work that is
+	// already running.
+	sessionCloseWait = 10 * time.Second
+)
+
 // BrowserSessionLifecycleUseCase decides which browser session is current while
 // one process may serve several of them in turn.
 //
@@ -25,8 +33,8 @@ type BrowserSessionLifecycleUseCase struct {
 	// transitions orders Retire, Resume and Close. It is held while calling the
 	// snapshot service; mu never is, because that service reads the current ID.
 	transitions sync.Mutex
-	// work serializes everything that touches the session store.
-	work sync.Mutex
+	// work holds one token: its owner is the only one touching the session store.
+	work chan struct{}
 
 	mu        sync.RWMutex
 	snapshots port.SessionSnapshots
@@ -35,7 +43,10 @@ type BrowserSessionLifecycleUseCase struct {
 	closed    bool
 }
 
-var _ port.CurrentSessionProvider = (*BrowserSessionLifecycleUseCase)(nil)
+var (
+	_ port.CurrentSessionProvider = (*BrowserSessionLifecycleUseCase)(nil)
+	_ port.BrowserSessionWindows  = (*BrowserSessionLifecycleUseCase)(nil)
+)
 
 // managedSession is one session of this process. session, sealed and endedAt are
 // set under mu before the store work reads them; the rest belongs to that work.
@@ -63,12 +74,12 @@ func NewBrowserSessionLifecycleUseCase(
 		lifetime:   lifetime,
 		journal:    journal,
 		newSession: newSession,
+		work:       make(chan struct{}, 1),
 		current:    &managedSession{session: first},
 	}
 }
 
-// BindSnapshots attaches the snapshot service, which the UI creates later than
-// the first session.
+// BindSnapshots implements port.BrowserSessionWindows.
 func (uc *BrowserSessionLifecycleUseCase) BindSnapshots(snapshots port.SessionSnapshots) {
 	uc.mu.Lock()
 	defer uc.mu.Unlock()
@@ -85,10 +96,44 @@ func (uc *BrowserSessionLifecycleUseCase) CurrentSessionID() entity.SessionID {
 	return uc.current.session.ID
 }
 
-// Retire closes the current session to further changes. Call it on the UI thread
-// just before the last window is torn down, then run Settle in the background.
-// It does nothing when no session is current.
-func (uc *BrowserSessionLifecycleUseCase) Retire() {
+// WindowOpening implements port.BrowserSessionWindows.
+func (uc *BrowserSessionLifecycleUseCase) WindowOpening(ctx context.Context) {
+	if !uc.Resume() {
+		return
+	}
+	ctx = context.WithoutCancel(ctx)
+	go func() {
+		if err := uc.Activate(ctx); err != nil {
+			logging.FromContext(ctx).Error().Err(err).
+				Msg("failed to start a browser session for the reopened window; it will not be saved")
+		}
+	}()
+}
+
+// LastWindowClosing implements port.BrowserSessionWindows.
+func (uc *BrowserSessionLifecycleUseCase) LastWindowClosing(ctx context.Context, settled func()) bool {
+	if !uc.Retire() {
+		return false
+	}
+	settleCtx, finish := context.WithTimeout(context.WithoutCancel(ctx), sessionSettleLimit)
+	context.AfterFunc(settleCtx, func() {
+		if errors.Is(settleCtx.Err(), context.DeadlineExceeded) {
+			logging.FromContext(ctx).Warn().Dur("limit", sessionSettleLimit).
+				Msg("ending the browser session takes too long; it is tried again at exit")
+		}
+		settled()
+	})
+	go func() {
+		defer finish()
+		_ = uc.Settle(settleCtx) // Logged per session, and kept for a later try.
+	}()
+	return true
+}
+
+// Retire closes the current session to further changes and reports whether there
+// was one. Call it on the UI thread just before the last window is torn down, then
+// run Settle in the background.
+func (uc *BrowserSessionLifecycleUseCase) Retire() bool {
 	uc.transitions.Lock()
 	defer uc.transitions.Unlock()
 
@@ -96,7 +141,7 @@ func (uc *BrowserSessionLifecycleUseCase) Retire() {
 	current, snapshots, closed := uc.current, uc.snapshots, uc.closed
 	uc.mu.RUnlock()
 	if current == nil || closed {
-		return
+		return false
 	}
 	var sealed port.SealedSnapshot
 	if snapshots != nil {
@@ -109,42 +154,39 @@ func (uc *BrowserSessionLifecycleUseCase) Retire() {
 	current.endedAt = time.Now()
 	uc.retired = append(uc.retired, current)
 	uc.current = nil
+	return true
 }
 
-// Resume makes sure a session is current and returns its ID. Call it before a new
-// window can change any state, then run Activate in the background. It returns ""
-// once the process is closing.
-func (uc *BrowserSessionLifecycleUseCase) Resume() entity.SessionID {
+// Resume makes sure a session is current and reports whether it had to create one.
+// Call it before a new window can change any state, then run Activate in the
+// background. No session is created once the process is closing.
+func (uc *BrowserSessionLifecycleUseCase) Resume() bool {
 	uc.transitions.Lock()
 	defer uc.transitions.Unlock()
 
 	uc.mu.Lock()
-	if uc.closed {
+	if uc.closed || uc.current != nil {
 		uc.mu.Unlock()
-		return ""
+		return false
 	}
-	if uc.current != nil {
-		id := uc.current.session.ID
-		uc.mu.Unlock()
-		return id
-	}
-	session := uc.newSession()
-	uc.current = &managedSession{session: session}
+	uc.current = &managedSession{session: uc.newSession()}
 	snapshots := uc.snapshots
 	uc.mu.Unlock()
 
 	if snapshots != nil {
 		snapshots.Unseal()
 	}
-	return session.ID
+	return true
 }
 
 // Activate settles the retired sessions, then saves the current one and lets its
 // snapshots be written. A session is saved once: later calls return the first
 // result. When saving fails, no snapshot is written for that session.
 func (uc *BrowserSessionLifecycleUseCase) Activate(ctx context.Context) error {
-	uc.work.Lock()
-	defer uc.work.Unlock()
+	if err := uc.acquireWork(ctx); err != nil {
+		return err
+	}
+	defer uc.releaseWork()
 	// A session that could not be ended is logged and kept for a later try: it must
 	// not prevent the next one from starting.
 	_ = uc.settleRetired(ctx)
@@ -167,12 +209,34 @@ func (uc *BrowserSessionLifecycleUseCase) Activate(ctx context.Context) error {
 // Settle writes the final snapshot of each retired session and ends it. A session
 // that could not be ended is tried again by the next Activate, Settle or Close.
 func (uc *BrowserSessionLifecycleUseCase) Settle(ctx context.Context) error {
-	uc.work.Lock()
-	defer uc.work.Unlock()
+	if err := uc.acquireWork(ctx); err != nil {
+		return err
+	}
+	defer uc.releaseWork()
 	return uc.settleRetired(ctx)
 }
 
-// Close ends every session of the process. No session can start afterwards.
+// acquireWork takes the store token. A free token is taken even when ctx is done,
+// so a caller that gave up still records its session.
+func (uc *BrowserSessionLifecycleUseCase) acquireWork(ctx context.Context) error {
+	select {
+	case uc.work <- struct{}{}:
+		return nil
+	default:
+	}
+	select {
+	case uc.work <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (uc *BrowserSessionLifecycleUseCase) releaseWork() { <-uc.work }
+
+// Close ends every session of the process. No session can start afterwards. Store
+// work that hangs cannot hold the process: Close then gives up, and the next start
+// finds the session abandoned, as after a crash.
 func (uc *BrowserSessionLifecycleUseCase) Close(ctx context.Context) error {
 	uc.transitions.Lock()
 	uc.mu.Lock()
@@ -185,7 +249,14 @@ func (uc *BrowserSessionLifecycleUseCase) Close(ctx context.Context) error {
 	uc.mu.Unlock()
 	uc.transitions.Unlock()
 
-	return uc.Settle(ctx)
+	waitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sessionCloseWait)
+	defer cancel()
+	if err := uc.acquireWork(waitCtx); err != nil {
+		logging.FromContext(ctx).Error().Err(err).Msg("browser session left open: earlier work did not finish")
+		return err
+	}
+	defer uc.releaseWork()
+	return uc.settleRetired(ctx)
 }
 
 func (uc *BrowserSessionLifecycleUseCase) settleRetired(ctx context.Context) error {

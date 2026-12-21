@@ -87,6 +87,7 @@ type Dependencies struct {
 	SessionStateRepo repository.SessionStateRepository
 	SessionRepo      repository.SessionRepository
 	CurrentSession   port.CurrentSessionProvider // nil when no browser session exists
+	SessionWindows   port.BrowserSessionWindows  // nil when no browser session exists
 	SnapshotUC       *usecase.SnapshotSessionUseCase
 	// SnapshotServiceFactory creates a snapshot service bound to the given window state provider.
 	// Called after the App is initialized so the App can serve as the provider.

@@ -176,17 +176,13 @@ type sealedSnapshot struct {
 	err     error
 }
 
-// Flush implements port.SealedSnapshot.
+// Flush implements port.SealedSnapshot. It does not count as service activity: the
+// session lifecycle waits for it, with its own limit.
 func (f *sealedSnapshot) Flush(ctx context.Context) error {
 	if f.input == nil {
 		return f.err
 	}
 	s := f.service
-	s.inflight.Add(1)
-	defer func() {
-		s.inflight.Add(-1)
-		s.notifyIfSettled()
-	}()
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	return s.executeWithRetry(ctx, *f.input)

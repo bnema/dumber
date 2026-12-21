@@ -13,6 +13,22 @@ type CurrentSessionProvider interface {
 	CurrentSessionID() entity.SessionID
 }
 
+// BrowserSessionWindows moves a process that outlives its last window from one
+// browser session to the next. The UI reports window transitions on its own thread;
+// neither call waits for the database.
+type BrowserSessionWindows interface {
+	// BindSnapshots attaches the snapshot service, which is created after the
+	// first session.
+	BindSnapshots(snapshots SessionSnapshots)
+	// WindowOpening is called before a window opens while none is open.
+	WindowOpening(ctx context.Context)
+	// LastWindowClosing is called while the last window still has its tabs. It
+	// returns false when no session is left to end. Otherwise settled is called
+	// once, from another goroutine, when the session is ended or has taken too
+	// long.
+	LastWindowClosing(ctx context.Context, settled func()) bool
+}
+
 // SessionSnapshots is the part of the snapshot service that follows the browser
 // session from one session to the next.
 type SessionSnapshots interface {

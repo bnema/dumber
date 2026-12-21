@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/mock"
@@ -76,8 +78,8 @@ func TestBrowserSessionLifecycle_RotatesOnReopen(t *testing.T) {
 	require.NoError(t, f.uc.Activate(ctxAfterFlush(ctx, f, sealed)), "nothing to start while idle")
 
 	f.snapshots.EXPECT().Unseal().Once()
-	require.Equal(t, entity.SessionID("s2"), f.uc.Resume())
-	require.Equal(t, entity.SessionID("s2"), f.uc.Resume(), "a second window joins the session")
+	require.True(t, f.uc.Resume())
+	require.False(t, f.uc.Resume(), "a second window joins the session")
 	require.Equal(t, entity.SessionID("s2"), f.uc.CurrentSessionID())
 	f.expectBegin("s2")
 	f.snapshots.EXPECT().SetReady(entity.SessionID("s2")).Once()
@@ -86,7 +88,7 @@ func TestBrowserSessionLifecycle_RotatesOnReopen(t *testing.T) {
 	f.expectEnd("s2")
 	require.NoError(t, f.uc.Close(ctx))
 	require.NoError(t, f.uc.Close(ctx), "sessions end once")
-	require.Empty(t, f.uc.Resume(), "no session starts after Close")
+	require.False(t, f.uc.Resume(), "no session starts after Close")
 	f.uc.Retire()
 }
 
@@ -239,4 +241,64 @@ func TestBrowserSessionLifecycle_ConcurrentTransitions(t *testing.T) {
 	for id, n := range ended {
 		require.Equal(t, 1, n, "session %s", id)
 	}
+}
+
+func TestBrowserSessionLifecycle_WindowSignalsNeverWaitForStore(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := testContext()
+		f := newLifecycleFixture(t)
+		f.expectBegin("s1")
+		release := make(chan struct{})
+		sealed := portmocks.NewMockSealedSnapshot(t)
+		sealed.EXPECT().Flush(mock.Anything).RunAndReturn(func(context.Context) error { <-release; return nil }).Once()
+		f.snapshots.EXPECT().Seal(entity.SessionID("s1")).Return(sealed).Once()
+
+		var settled atomic.Int32
+		require.True(t, f.uc.LastWindowClosing(ctx, func() { settled.Add(1) }))
+		require.False(t, f.uc.LastWindowClosing(ctx, func() { t.Error("nothing to settle") }))
+		synctest.Wait()
+
+		f.snapshots.EXPECT().Unseal().Once()
+		f.uc.WindowOpening(ctx)
+		require.Equal(t, entity.SessionID("s2"), f.uc.CurrentSessionID(), "the new ID does not wait")
+		synctest.Wait()
+		require.Zero(t, settled.Load())
+
+		// The new session reaches the store only after the old one left it.
+		ended := f.expectEnd("s1")
+		f.journal.EXPECT().Starting(mock.Anything, sessionWithID("s2")).Once().NotBefore(ended)
+		f.repo.EXPECT().Save(mock.Anything, sessionWithID("s2")).Return(nil).Once()
+		f.journal.EXPECT().Started(mock.Anything, sessionWithID("s2")).Once()
+		f.snapshots.EXPECT().SetReady(entity.SessionID("s2")).Once()
+		close(release)
+		synctest.Wait()
+		require.EqualValues(t, 1, settled.Load())
+	})
+}
+
+func TestBrowserSessionLifecycle_HungSettleIsBounded(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := testContext()
+		f := newLifecycleFixture(t)
+		f.expectBegin("s1")
+		release := make(chan struct{})
+		sealed := portmocks.NewMockSealedSnapshot(t)
+		sealed.EXPECT().Flush(mock.Anything).RunAndReturn(func(context.Context) error { <-release; return nil }).Once()
+		f.snapshots.EXPECT().Seal(entity.SessionID("s1")).Return(sealed).Once()
+
+		start := time.Now()
+		var settledAfter time.Duration
+		require.True(t, f.uc.LastWindowClosing(ctx, func() { settledAfter = time.Since(start) }))
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		require.Equal(t, 5*time.Second, settledAfter, "expiry may proceed")
+
+		start = time.Now()
+		require.ErrorIs(t, f.uc.Close(ctx), context.DeadlineExceeded)
+		require.Equal(t, 10*time.Second, time.Since(start), "exit does not wait forever")
+
+		f.expectEnd("s1")
+		close(release)
+		synctest.Wait()
+	})
 }
