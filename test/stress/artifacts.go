@@ -56,8 +56,9 @@ func (r *stressRun) collect(dir string) {
 		r.dumpCore(filepath.Join(dir, "core"))
 	}
 	var sum strings.Builder
-	fmt.Fprintf(&sum, "seed=%d\nduration=%s\nactions=%d\nlast_action=%s\nfirst_paint_s=%.1f\npid=%d\nsandbox=%s\nstderr=%s\nfailures:\n",
-		r.seed, r.duration, r.actions, r.last, r.firstPaint.Seconds(), r.pid(), r.sb.root,
+	fmt.Fprintf(&sum, "seed=%d\nduration=%s\ngcflags=%s\n", r.seed, r.duration, describeGCFlags(r.gcflags))
+	fmt.Fprintf(&sum, "actions=%d\nlast_action=%s\nfirst_paint_s=%.1f\npid=%d\nsandbox=%s\nstderr=%s\nfailures:\n",
+		r.actions, r.last, r.firstPaint.Seconds(), r.pid(), r.sb.root,
 		filepath.Join(r.logDir, "stderr.txt"))
 	for _, f := range r.failures {
 		fmt.Fprintf(&sum, "- %s\n", f)

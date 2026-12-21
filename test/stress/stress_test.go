@@ -35,11 +35,12 @@ func TestStressLoop(t *testing.T) {
 		}
 		seed = s
 	}
-	t.Logf("seed=%d duration=%s", seed, duration)
+	gcflags := stressGCFlags(os.LookupEnv)
+	t.Logf("seed=%d duration=%s gcflags=%s", seed, duration, describeGCFlags(gcflags))
 	artifacts := filepath.Join("artifacts", time.Now().UTC().Format(artifactLayout))
 
 	r := &stressRun{
-		t: t, seed: seed, duration: duration, start: time.Now(),
+		t: t, seed: seed, gcflags: gcflags, duration: duration, start: time.Now(),
 		rng: rand.New(rand.NewPCG(seed, seed>>1)), tabs: 1, panes: 1,
 	}
 	r.ps = newPageServer(t)
@@ -54,7 +55,7 @@ func TestStressLoop(t *testing.T) {
 			r.collect(artifacts)
 		}
 	})
-	r.sb.bin = buildDumber(t, r.sb.root)
+	r.sb.bin = buildDumber(t, r.sb.root, r.gcflags)
 	startNeferwl(t, r.sb, sessionID(t), duration+sessionTTLExtra)
 	r.proc = launchDumber(t, r.sb, r.ps.url(hostIP, "/page"), r.logDir)
 	t.Logf("dumber pid=%d sandbox=%s", r.pid(), r.sb.root)
@@ -91,5 +92,5 @@ func TestStressLoop(t *testing.T) {
 		r.failf("shutdown hang: dumber still alive %s after SIGTERM", stopTimeout)
 	}
 	r.assertLogs()
-	t.Logf("actions=%d", r.actions)
+	t.Logf("actions=%d gcflags=%s", r.actions, describeGCFlags(r.gcflags))
 }

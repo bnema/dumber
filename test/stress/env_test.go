@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -87,7 +88,7 @@ func TestLaunchSmoke(t *testing.T) {
 	requireTools(t)
 	ps := newPageServer(t)
 	sb := newSandbox(t)
-	sb.bin = buildDumber(t, sb.root)
+	sb.bin = buildDumber(t, sb.root, protectedGCFlags)
 	startNeferwl(t, sb, sessionID(t), 5*time.Minute)
 	t.Cleanup(func() { stopAll(t, sb.bin) })
 	p := launchDumber(t, sb, ps.url(hostIP, "/page"), filepath.Join(sb.root, "out"))
@@ -205,5 +206,30 @@ func TestSessionID(t *testing.T) {
 		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '-' {
 			t.Fatalf("bad char %q in %q", c, id)
 		}
+	}
+}
+
+func TestStressGCFlags(t *testing.T) {
+	tests := []struct {
+		name  string
+		value string
+		set   bool
+		want  string
+	}{
+		{name: "unset is protected", want: protectedGCFlags},
+		{name: "empty is optimized", set: true},
+		{name: "custom", value: "all=-l", set: true, want: "all=-l"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := stressGCFlags(func(string) (string, bool) { return tt.value, tt.set })
+			if got != tt.want {
+				t.Fatalf("gcflags = %q, want %q", got, tt.want)
+			}
+			hasFlag := slices.Contains(buildArgs("/tmp/dumber", got), "-gcflags")
+			if hasFlag != (tt.want != "") {
+				t.Fatalf("-gcflags passed = %v for %q", hasFlag, got)
+			}
+		})
 	}
 }

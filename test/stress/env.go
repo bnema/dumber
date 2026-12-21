@@ -5,12 +5,14 @@ package stress
 import (
 	"bytes"
 	"context"
+	"debug/buildinfo"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"syscall"
@@ -31,6 +33,8 @@ const (
 	killTimeout   = 10 * time.Second
 	sessionIDMax  = 32
 	deadBus       = "unix:path=/nonexistent"
+	// protectedGCFlags disables compiler optimization and inlining everywhere.
+	protectedGCFlags = "all=-N -l"
 )
 
 // sandbox is an isolated XDG tree plus the NeferWL session Dumber runs in.
@@ -54,8 +58,9 @@ func requireTools(t *testing.T) {
 	}
 }
 
-// buildDumber builds an unoptimized dumber binary into dir and returns its path.
-func buildDumber(t *testing.T, dir string) string {
+// buildDumber builds a dumber binary with the given -gcflags into dir and
+// returns its path. Empty gcflags give a normal, compiler-optimized build.
+func buildDumber(t *testing.T, dir, gcflags string) string {
 	t.Helper()
 	out, err := exec.Command("go", "env", "GOMOD").Output()
 	if err != nil {
@@ -66,14 +71,55 @@ func buildDumber(t *testing.T, dir string) string {
 		t.Fatal("go env GOMOD: not inside a module")
 	}
 	bin := filepath.Join(dir, "dumber")
-	cmd := exec.Command("go", "build", "-gcflags", "all=-N -l",
-		"-ldflags", "-X main.version=stress", "-o", bin, "./cmd/dumber")
+	cmd := exec.Command("go", buildArgs(bin, gcflags)...)
 	cmd.Dir = filepath.Dir(gomod)
 	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
-	if b, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("build dumber: %v\n%s", err, b)
+	if out, err = cmd.CombinedOutput(); err != nil {
+		t.Fatalf("build dumber: %v\n%s", err, out)
+	}
+	info, err := buildinfo.ReadFile(bin)
+	if err != nil {
+		t.Fatalf("read build info: %v", err)
+	}
+	if got := recordedGCFlags(info); got != gcflags {
+		t.Fatalf("binary records gcflags %q, want %q (is GOFLAGS set?)", got, gcflags)
 	}
 	return bin
+}
+
+func buildArgs(bin, gcflags string) []string {
+	args := []string{"build"}
+	if gcflags != "" {
+		args = append(args, "-gcflags", gcflags)
+	}
+	return append(args, "-ldflags", "-X main.version=stress", "-o", bin, "./cmd/dumber")
+}
+
+// stressGCFlags returns the -gcflags for the binary under test. An unset
+// variable selects protectedGCFlags; an empty one selects an optimized build.
+func stressGCFlags(lookup func(string) (string, bool)) string {
+	if v, ok := lookup("DUMBER_STRESS_GCFLAGS"); ok {
+		return v
+	}
+	return protectedGCFlags
+}
+
+// recordedGCFlags returns the -gcflags the Go toolchain stamped in a binary.
+func recordedGCFlags(info *debug.BuildInfo) string {
+	for _, s := range info.Settings {
+		if s.Key == "-gcflags" {
+			return s.Value
+		}
+	}
+	return ""
+}
+
+// describeGCFlags names a gcflags value for logs and the summary.
+func describeGCFlags(gcflags string) string {
+	if gcflags == "" {
+		return "none (optimized)"
+	}
+	return gcflags
 }
 
 // newSandbox creates a short /tmp root with config/data/state/cache dirs.
