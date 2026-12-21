@@ -1111,6 +1111,12 @@ func (h *handlerSet) finishAfterCreated(
 		h.wv.engine.registerWebView(h.wv)
 		h.wv.engine.bindBrowserWebView(browser, h.wv)
 	}
+	if h.wv.destroyed.Load() {
+		// Destroy ran before the host existed, so nothing else closes this
+		// browser: without this its page would outlive the closed view.
+		host.CloseBrowser(1)
+		return
+	}
 	h.wv.stopNativePopupFallbackTimer()
 	if state.inputAttached {
 		// Request an initial OSR frame even before the first real navigation
@@ -1147,6 +1153,11 @@ func (h *handlerSet) DoClose(_ purecef.Browser) bool {
 func (h *handlerSet) OnBeforeClose(browser purecef.Browser) {
 	h.denyPendingPermissions()
 	if h.wv.engine != nil {
+		// Count the teardown scheduled below before the view leaves the
+		// active set, so the runtime never looks quiescent in between.
+		if h.wv.destroyed.Load() && h.wv.viewBridge != nil {
+			h.wv.noteBridgeTeardownScheduled()
+		}
 		browserID := int32(0)
 		if browser != nil {
 			browserID = browser.GetIdentifier()

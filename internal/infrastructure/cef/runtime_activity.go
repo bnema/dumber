@@ -106,9 +106,8 @@ func (t *RuntimeActivityTracker) NoteViewRegistered() {
 	t.notifyLocked()
 }
 
-// NoteViewCloseStarted records one native close: the view leaves the active
-// set and enters GTK-teardown outstanding.
-func (t *RuntimeActivityTracker) NoteViewCloseStarted() {
+// NoteViewUnregistered records one registered view whose native browser closed.
+func (t *RuntimeActivityTracker) NoteViewUnregistered() {
 	if t == nil {
 		return
 	}
@@ -117,6 +116,17 @@ func (t *RuntimeActivityTracker) NoteViewCloseStarted() {
 	if t.active > 0 {
 		t.active--
 	}
+	t.notifyLocked()
+}
+
+// NoteCleanupScheduled records one GTK bridge/popup cleanup that
+// NoteCleanupCompleted must settle.
+func (t *RuntimeActivityTracker) NoteCleanupScheduled() {
+	if t == nil {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	t.cleanup++
 	t.notifyLocked()
 }

@@ -236,6 +236,7 @@ func (e *Engine) unregisterWebView(wv *WebView, browserID int32) {
 	e.activeWebViews.Delete(wv.id)
 	e.unbindBrowserWebView(browserID, wv)
 	e.activity.DropBrowser(browserID)
+	e.activity.NoteViewUnregistered()
 	if e.activeCount.Add(-1) == 0 && e.shutdownNotify != nil {
 		select {
 		case e.shutdownNotify <- struct{}{}:

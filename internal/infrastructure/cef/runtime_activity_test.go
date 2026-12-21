@@ -1,6 +1,7 @@
 package cef
 
 import (
+	"context"
 	"sync"
 	"testing"
 
@@ -33,14 +34,16 @@ func TestRuntimeActivityTrackerViewLifecycle(t *testing.T) {
 	tracker.NoteViewRegistered()
 	require.Equal(t, 2, tracker.Snapshot().ActiveViews)
 
-	tracker.NoteViewCloseStarted()
+	tracker.NoteCleanupScheduled()
+	tracker.NoteViewUnregistered()
 	snapshot := tracker.Snapshot()
 	require.Equal(t, 1, snapshot.ActiveViews)
 	require.Equal(t, 1, snapshot.PendingCleanup)
 	require.False(t, snapshot.Quiescent())
 
 	tracker.NoteCleanupCompleted()
-	tracker.NoteViewCloseStarted()
+	tracker.NoteCleanupScheduled()
+	tracker.NoteViewUnregistered()
 	tracker.NoteCleanupCompleted()
 	require.True(t, tracker.Snapshot().Quiescent())
 }
@@ -111,4 +114,40 @@ func TestRuntimeActivityTrackerSubscribeSequenced(t *testing.T) {
 	require.Len(t, seen, 3, "unsubscribe stops delivery")
 	require.Equal(t, 1, seen[1].PendingCreations)
 	require.True(t, seen[2].Quiescent())
+}
+
+func TestRuntimeActivitySettlesAfterViewClose(t *testing.T) {
+	engine := &Engine{ctx: context.Background(), activity: NewRuntimeActivityTracker()}
+	host := &stubBrowserHost{}
+	wv := &WebView{ctx: context.Background(), engine: engine, viewBridge: &Cef2gtkAdapter{}, host: host, gtkDispatch: func(fn func()) { fn() }}
+	engine.registerWebView(wv)
+
+	wv.Destroy()
+	require.True(t, host.closeBrowserCalled)
+	require.False(t, engine.activity.Snapshot().Quiescent(), "the native close is still outstanding")
+
+	var early []bool
+	engine.activity.Subscribe(func(snapshot port.RuntimeActivitySnapshot) {
+		early = append(early, snapshot.Quiescent())
+	})
+	(&handlerSet{wv: wv}).OnBeforeClose(nil)
+
+	require.True(t, engine.activity.Snapshot().Quiescent(), "a closed view must not keep the runtime busy")
+	require.NotContains(t, early[:len(early)-1], true, "quiescence must wait for the bridge teardown")
+}
+
+func TestRuntimeActivityViewDestroyedBeforeCreationClosesBrowser(t *testing.T) {
+	engine := &Engine{ctx: context.Background(), activity: NewRuntimeActivityTracker()}
+	wv := &WebView{ctx: context.Background(), engine: engine, viewBridge: &Cef2gtkAdapter{}, gtkDispatch: func(fn func()) { fn() }}
+	engine.activity.NoteCreationAccepted()
+	wv.Destroy()
+
+	host := &stubBrowserHost{}
+	handlers := &handlerSet{wv: wv}
+	handlers.finishAfterCreated(nil, host, afterCreatedState{})
+	require.True(t, host.closeBrowserCalled)
+	require.False(t, engine.activity.Snapshot().Quiescent())
+
+	handlers.OnBeforeClose(nil)
+	require.True(t, engine.activity.Snapshot().Quiescent())
 }
