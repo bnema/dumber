@@ -7,6 +7,7 @@ import (
 	"bnema.dev/dumber/internal/application/port"
 	"bnema.dev/dumber/internal/infrastructure/filtering"
 	"bnema.dev/dumber/internal/logging"
+	"bnema.dev/dumber/internal/shared/asynccallback"
 	"bnema.dev/puregotk/v4/gio"
 )
 
@@ -129,7 +130,7 @@ func (a *faviconDatabaseAdapter) GetFaviconAsync(pageURL string, callback func(p
 		return
 	}
 
-	asyncCb := gio.AsyncReadyCallback(func(_ uintptr, resultPtr uintptr, _ uintptr) {
+	asyncCb := asynccallback.NewOneShot(func(resultPtr uintptr) {
 		if resultPtr == 0 {
 			callback(nil)
 			return
@@ -145,5 +146,5 @@ func (a *faviconDatabaseAdapter) GetFaviconAsync(pageURL string, callback func(p
 		callback(texture)
 	})
 
-	db.GetFavicon(pageURL, nil, &asyncCb, 0)
+	db.GetFavicon(pageURL, nil, asyncCb, 0)
 }

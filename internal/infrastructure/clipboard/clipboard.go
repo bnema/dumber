@@ -12,6 +12,7 @@ import (
 	"bnema.dev/dumber/internal/application/port"
 	"bnema.dev/dumber/internal/domain/entity"
 	"bnema.dev/dumber/internal/logging"
+	"bnema.dev/dumber/internal/shared/asynccallback"
 	"bnema.dev/puregotk/v4/gdk"
 	"bnema.dev/puregotk/v4/gio"
 	"bnema.dev/puregotk/v4/glib"
@@ -95,7 +96,7 @@ func (c *gdkToolkitClipboard) ReadText(ctx context.Context) (string, error) {
 			text string
 			err  error
 		}, 1)
-		cb := gio.AsyncReadyCallback(func(_ uintptr, result uintptr, _ uintptr) {
+		cb := asynccallback.NewOneShot(func(result uintptr) {
 			asyncResult := &gio.AsyncResultBase{}
 			asyncResult.SetGoPointer(result)
 			readText, readErr := c.clipboard.ReadTextFinish(asyncResult)
@@ -104,7 +105,7 @@ func (c *gdkToolkitClipboard) ReadText(ctx context.Context) (string, error) {
 				err  error
 			}{text: readText, err: readErr}
 		})
-		c.clipboard.ReadTextAsync(nil, &cb, 0)
+		c.clipboard.ReadTextAsync(nil, cb, 0)
 
 		mainContext := glib.MainContextDefault()
 		if mainContext == nil {

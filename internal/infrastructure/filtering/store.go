@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"bnema.dev/dumber/internal/logging"
+	"bnema.dev/dumber/internal/shared/asynccallback"
 	"bnema.dev/puregotk/v4/gio"
 	"bnema.dev/puregotk/v4/webkit"
 )
@@ -67,7 +68,7 @@ func (s *Store) Compile(ctx context.Context, identifier, jsonPath string) (*webk
 	resultCh := make(chan CompileResult, 1)
 
 	// Create async callback
-	cb := gio.AsyncReadyCallback(func(_ uintptr, resPtr uintptr, _ uintptr) {
+	cb := asynccallback.NewOneShot(func(resPtr uintptr) {
 		if resPtr == 0 {
 			resultCh <- CompileResult{Err: fmt.Errorf("nil async result")}
 			return
@@ -79,7 +80,7 @@ func (s *Store) Compile(ctx context.Context, identifier, jsonPath string) (*webk
 	})
 
 	// Start async compilation
-	s.inner.SaveFromFile(identifier, file, nil, &cb, 0)
+	s.inner.SaveFromFile(identifier, file, nil, cb, 0)
 
 	// Wait for result or context cancellation
 	select {
@@ -119,7 +120,7 @@ func (s *Store) Load(ctx context.Context, identifier string) (*webkit.UserConten
 	resultCh := make(chan LoadResult, 1)
 
 	// Create async callback
-	cb := gio.AsyncReadyCallback(func(_ uintptr, resPtr uintptr, _ uintptr) {
+	cb := asynccallback.NewOneShot(func(resPtr uintptr) {
 		if resPtr == 0 {
 			resultCh <- LoadResult{Err: fmt.Errorf("nil async result")}
 			return
@@ -131,7 +132,7 @@ func (s *Store) Load(ctx context.Context, identifier string) (*webkit.UserConten
 	})
 
 	// Start async load
-	s.inner.Load(identifier, nil, &cb, 0)
+	s.inner.Load(identifier, nil, cb, 0)
 
 	// Wait for result or context cancellation
 	select {
@@ -169,7 +170,7 @@ func (s *Store) FetchIdentifiers(ctx context.Context) ([]string, error) {
 	resultCh := make(chan FetchIdentifiersResult, 1)
 
 	// Create async callback
-	cb := gio.AsyncReadyCallback(func(_ uintptr, resPtr uintptr, _ uintptr) {
+	cb := asynccallback.NewOneShot(func(resPtr uintptr) {
 		if resPtr == 0 {
 			resultCh <- FetchIdentifiersResult{Err: fmt.Errorf("nil async result")}
 			return
@@ -181,7 +182,7 @@ func (s *Store) FetchIdentifiers(ctx context.Context) ([]string, error) {
 	})
 
 	// Start async fetch
-	s.inner.FetchIdentifiers(nil, &cb, 0)
+	s.inner.FetchIdentifiers(nil, cb, 0)
 
 	// Wait for result or context cancellation
 	select {
@@ -214,7 +215,7 @@ func (s *Store) Remove(ctx context.Context, identifier string) error {
 	resultCh := make(chan error, 1)
 
 	// Create async callback
-	cb := gio.AsyncReadyCallback(func(_ uintptr, resPtr uintptr, _ uintptr) {
+	cb := asynccallback.NewOneShot(func(resPtr uintptr) {
 		if resPtr == 0 {
 			resultCh <- fmt.Errorf("nil async result")
 			return
@@ -226,7 +227,7 @@ func (s *Store) Remove(ctx context.Context, identifier string) error {
 	})
 
 	// Start async remove
-	s.inner.Remove(identifier, nil, &cb, 0)
+	s.inner.Remove(identifier, nil, cb, 0)
 
 	// Wait for result or context cancellation
 	select {
