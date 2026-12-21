@@ -156,7 +156,7 @@ func (wv *WebView) collectStallDiagnostics(bridge *Cef2gtkAdapter, now time.Time
 	}
 
 	diag := bridge.Diagnostics()
-	lastPaint := latestDiagnosticEventTime(diag, "accelerated-paint")
+	lastPaint := lastPaintTime(diag)
 	if lastPaint.IsZero() {
 		return renderStallDiagnostics{}, false
 	}
@@ -184,7 +184,7 @@ func (wv *WebView) logRenderStall(bridge *Cef2gtkAdapter, now time.Time, diag re
 	if wv.engine != nil {
 		wv.engine.logAllWebViewRenderSnapshots(now, wv.id, "stall-global", classification)
 	}
-	wv.maybeRunRenderStallRecovery(now, bridge, diag.diag.AcceleratedPaints)
+	wv.maybeRunRenderStallRecovery(now, bridge, deliveredPaints(diag.diag))
 	profile, profileAge, hasProfile := wv.latestCEF2GTKProfileSnapshot(now)
 	logging.FromContext(wv.ctx).Warn().
 		Str("classification", classification.Category).
@@ -207,7 +207,7 @@ func (wv *WebView) logRenderStall(bridge *Cef2gtkAdapter, now time.Time, diag re
 		Bool("cef_io_heartbeat_in_flight", ioHeartbeat.InFlight).
 		Uint64("audio_packets", wv.audioPacketCount.Load()).
 		Uint64("audio_writes", wv.audioWriteCount.Load()).
-		Int64("last_accelerated_paint_age_ms", diag.lastPaintAge.Milliseconds()).
+		Int64("last_paint_age_ms", diag.lastPaintAge.Milliseconds()).
 		Bool("profile_snapshot_available", hasProfile).
 		Int64("profile_snapshot_age_ms", durationMillis(profileAge)).
 		Uint64("profile_frames_received", profile.FramesReceived).
@@ -216,6 +216,7 @@ func (wv *WebView) logRenderStall(bridge *Cef2gtkAdapter, now time.Time, diag re
 		Uint32("profile_gc_delta", profile.GC.NumGCDelta).
 		Str("render_backend", diag.diag.Backend).
 		Int("accelerated_paints", diag.diag.AcceleratedPaints).
+		Int("software_paints", diag.diag.SoftwarePaints).
 		Int("unsupported_paints", diag.diag.UnsupportedPaints).
 		Int("accelerated_paint_errors", diag.diag.AcceleratedPaintErrors).
 		Int("import_failures", diag.diag.ImportFailures).
@@ -234,7 +235,22 @@ func (wv *WebView) logRenderStall(bridge *Cef2gtkAdapter, now time.Time, diag re
 		Int("pending_idle_callbacks", diag.diag.PendingIdleCallbacks).
 		Str("latest_render_event_kind", diag.latestEvent.Kind).
 		Bool("latest_render_event_has_message", diag.latestEvent.Message != "").
-		Msg("cef: accelerated rendering appears stalled")
+		Msg("cef: rendering appears stalled")
+}
+
+// deliveredPaints counts the frames CEF delivered, on the GPU or in software.
+func deliveredPaints(diag cef2gtk.Diagnostics) int {
+	return diag.AcceleratedPaints + diag.SoftwarePaints
+}
+
+// lastPaintTime is when CEF last delivered a frame, on the GPU or in software.
+func lastPaintTime(diag cef2gtk.Diagnostics) time.Time {
+	accelerated := latestDiagnosticEventTime(diag, "accelerated-paint")
+	software := latestDiagnosticEventTime(diag, "software-paint")
+	if software.After(accelerated) {
+		return software
+	}
+	return accelerated
 }
 
 func latestDiagnosticEventTime(diag cef2gtk.Diagnostics, kind string) time.Time {

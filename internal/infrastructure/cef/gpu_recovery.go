@@ -12,14 +12,18 @@ import (
 // GPU process crash recovery.
 //
 // When Chromium's GPU process dies and is relaunched, existing OSR browsers
-// stop receiving OnAcceleratedPaint even though the CEF UI/IO threads and GTK
+// stop receiving paints even though the CEF UI/IO threads and GTK
 // stay alive. Recovery is two-staged per live view:
 //
 //  1. a render pulse (the same one used by the stall watchdog) on the CEF UI
 //     thread, which is cheap and often enough to re-establish the compositor
 //     output;
-//  2. if no accelerated paint arrived within gpuRecoveryVerifyDelay, a page
+//  2. if no paint arrived within gpuRecoveryVerifyDelay, a page
 //     reload, which recreates the renderer's compositor frame sink.
+//
+// After repeated crashes Chromium stops using the GPU and delivers software
+// frames. The view is then alive, so these count as recovery: a reload would
+// only lose what the user typed in the page.
 //
 // Unlike the stall watchdog, this path is always on and not env-gated.
 //
@@ -51,10 +55,21 @@ const (
 	gpuRecoveryVerifyDelay = renderRecoveryVerifyDelay
 )
 
-// gpuRecoveryPaintCount reads the accelerated paint counter of a bridge. It is
+// gpuRecoveryPaintCount reads how many frames a bridge received. It is
 // a variable so tests can simulate paints without a live GTK/GL bridge.
 var gpuRecoveryPaintCount = func(bridge *Cef2gtkAdapter) int {
-	return bridge.Diagnostics().AcceleratedPaints
+	return deliveredPaints(bridge.Diagnostics())
+}
+
+// noteSoftwareRendering warns that Chromium stopped compositing on the GPU. The
+// GPU process is shared, so every view falls back; one warning covers the app.
+func (e *Engine) noteSoftwareRendering() {
+	if e == nil || !e.softwareRenderingWarned.CompareAndSwap(false, true) {
+		return
+	}
+	logging.FromContext(e.currentContext()).Warn().
+		Msg("cef: the GPU process crashed too often, pages are now drawn in software and will be slower; " +
+			"restart Dumber to use the GPU again")
 }
 
 // noteGPUProcessLaunch is called for every GPU process launch with the
@@ -130,7 +145,7 @@ func (wv *WebView) startGPURecovery() {
 		logging.FromContext(wv.ctx).Warn().
 			Uint64("webview_id", uint64(wv.id)).
 			Int32("browser_id", browserID).
-			Int("accelerated_paints_before", before).
+			Int("paints_before", before).
 			Msg(msg + " executed")
 		// The verify window starts after the pulse ran, and only for a pulse
 		// that actually ran (not for a skipped or stale one).
@@ -152,8 +167,8 @@ func (wv *WebView) verifyGPURecovery(gen uint64, browserID int32, before int) {
 		return logging.FromContext(wv.ctx).Warn().
 			Uint64("webview_id", uint64(wv.id)).
 			Int32("browser_id", browserID).
-			Int("accelerated_paints_before", before).
-			Int("accelerated_paints_after", after)
+			Int("paints_before", before).
+			Int("paints_after", after)
 	}
 	if after > before {
 		event().Str("action", "none").Msg("cef: gpu recovery pulse recovered view")

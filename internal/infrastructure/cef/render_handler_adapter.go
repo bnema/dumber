@@ -69,6 +69,11 @@ func newDumberRenderHandler(wv *WebView) purecef.RenderHandler {
 		}
 		wv.markFirstFramePainted()
 	}
+	hooks.OnSoftwareFallback = func() {
+		wv.engine.noteSoftwareRendering()
+		// A view created after the fallback never gets an accelerated paint.
+		wv.markFirstFramePainted()
+	}
 	hooks.OnUnsupportedPaint = func() {
 		unsupportedPaintOnce.Do(func() {
 			if wv.ctx != nil {
@@ -90,6 +95,7 @@ func newDumberRenderHandler(wv *WebView) purecef.RenderHandler {
 		var popupUnsupportedPaintOnce sync.Once
 		h.popupSurface = wv.popupSurface
 		h.popup = wv.popupSurface.RenderHandler(cef2gtk.Hooks{
+			OnSoftwareFallback: wv.engine.noteSoftwareRendering,
 			OnUnsupportedPaint: func() {
 				popupUnsupportedPaintOnce.Do(func() {
 					if wv.ctx != nil {

@@ -2062,12 +2062,13 @@ func (wv *WebView) logLoadWatchdog(loadSeq uint64, delay time.Duration) {
 		return
 	}
 
-	var acceleratedPaints, unsupportedPaints, acceleratedPaintErrors, importFailures, renderFailures int
+	var acceleratedPaints, softwarePaints, unsupportedPaints, acceleratedPaintErrors, importFailures, renderFailures int
 	var surfaceWidth, surfaceHeight int32 = 1, 1
 	var surfaceScale float32 = 1
 	if wv.viewBridge != nil {
 		diag := wv.viewBridge.Diagnostics()
 		acceleratedPaints = diag.AcceleratedPaints
+		softwarePaints = diag.SoftwarePaints
 		unsupportedPaints = diag.UnsupportedPaints
 		acceleratedPaintErrors = diag.AcceleratedPaintErrors
 		importFailures = diag.ImportFailures
@@ -2092,6 +2093,7 @@ func (wv *WebView) logLoadWatchdog(loadSeq uint64, delay time.Duration) {
 		Int32("surface_height", surfaceHeight).
 		Float32("surface_scale", surfaceScale).
 		Int("accelerated_paints", acceleratedPaints).
+		Int("software_paints", softwarePaints).
 		Int("unsupported_paints", unsupportedPaints).
 		Int("accelerated_paint_errors", acceleratedPaintErrors).
 		Int("import_failures", importFailures).

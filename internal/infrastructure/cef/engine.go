@@ -71,6 +71,8 @@ type Engine struct {
 	gpuRelaunchCount                 atomic.Int32
 	// gpuRecoveryScheduled debounces GPU-relaunch recovery passes.
 	gpuRecoveryScheduled atomic.Bool
+	// softwareRenderingWarned limits the software rendering warning to one.
+	softwareRenderingWarned atomic.Bool
 
 	// activeWebViews tracks all live webviews for CSS broadcast.
 	activeWebViews  sync.Map // map[port.WebViewID]*WebView
