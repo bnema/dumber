@@ -11,4 +11,7 @@
 // to run the browser scenarios, for example:
 //
 //	DUMBER_STRESS=1 go test -tags stress -count=1 ./test/stress/
+//
+// DUMBER_STRESS_GCFLAGS sets the -gcflags of the binary under test. Unset, it
+// matches the production build; empty, the binary is compiler-optimized.
 package stress

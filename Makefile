@@ -43,13 +43,17 @@ LDFLAGS=-ldflags "-X main.version=$(VERSION) -X main.commit=$(COMMIT) -X main.bu
 # keeps the developer's go env file out of the build (e.g. a local GOEXPERIMENT
 # changes runtime codegen), so one toolchain always yields the same WASM bytes.
 
-# Disable optimizations and inlining for ALL packages. purego callbacks
-# create mixed Go/C stack frames; the Go runtime (stack growth, GC,
-# scheduler) cannot reliably traverse optimised frames across these
-# boundaries. -N prevents register-only variables and stack slot reuse
-# that corrupt the runtime's stack walker. -l prevents inlining across
-# package boundaries. Both are required — -l alone is insufficient.
+# Disable optimizations and inlining for ALL packages. Optimized builds have
+# crashed in the Go stack walker (runtime.scanstack). The known trigger is a
+# Chromium signal handler without SA_ONSTACK, which writes its frame on a
+# goroutine stack; internal/infrastructure/sigstack repairs those handlers.
+# These flags stay as a second protection until an optimized build passes the
+# 15-minute stress run. Keep in sync with .goreleaser.yaml.
 GCFLAGS=-gcflags 'all=-N -l'
+
+# Compiler flags of the binary tested by `make stress`. Set it to nothing to
+# test an optimized build: make stress STRESS_GCFLAGS= STRESS_DURATION=15m
+STRESS_GCFLAGS?=all=-N -l
 
 # VCS stamping for measured binaries. build-quick stays unstamped for fast
 # iteration; build-manifest forces stamping so the manifest binds the exact
@@ -114,7 +118,7 @@ install-local: build-quick ## Install dumber to ~/.local/bin atomically
 # Development targets
 dev: ## Run in development mode
 	@echo "Running in development mode..."
-	go run $(MAIN_PATH)
+	go run $(GCFLAGS) $(MAIN_PATH)
 
 run: build-quick ## Build and run
 	@echo "Running $(BINARY_NAME)..."
@@ -147,7 +151,7 @@ test-cover: ## Run tests with coverage
 	@echo "Coverage report: coverage.html"
 
 stress: ## Run the headless NeferWL stress harness (needs GPU, neferwl, dbus-run-session; STRESS_TIMEOUT must exceed STRESS_DURATION+10m)
-	DUMBER_STRESS=1 DUMBER_STRESS_DURATION=$(STRESS_DURATION) go test -tags stress -count=1 -timeout $(STRESS_TIMEOUT) -v -run TestStressLoop ./test/stress/
+	DUMBER_STRESS=1 DUMBER_STRESS_DURATION=$(STRESS_DURATION) DUMBER_STRESS_GCFLAGS='$(STRESS_GCFLAGS)' go test -tags stress -count=1 -timeout $(STRESS_TIMEOUT) -v -run TestStressLoop ./test/stress/
 
 stress-omnibox-callbacks: ## Run placeholder omnibox callback stress harness
 	GOFLAGS=-mod=mod CGO_ENABLED=0 go run ./scripts/stress_omnibox_callbacks.go

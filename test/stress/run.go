@@ -47,6 +47,7 @@ type stressRun struct {
 	ps       *pageServer
 	rng      *rand.Rand
 	seed     uint64
+	gcflags  string
 	duration time.Duration
 	start    time.Time
 	proc     *dumberProc

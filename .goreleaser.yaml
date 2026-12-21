@@ -33,6 +33,10 @@ builds:
     goarch:
       - amd64
 
+    # Same protection as GCFLAGS in the Makefile: no optimization, no inlining.
+    gcflags:
+      - all=-N -l
+
     # Version information via ldflags (matching your Makefile)
     ldflags:
       - -s -w
