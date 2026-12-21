@@ -103,12 +103,11 @@ func (a *App) afterSessionsSettled(fn func()) {
 // restoresOnReopen reports whether a window about to open must show the last session:
 // no window is open, auto-restore is on, and the launch asked for no particular page.
 func (a *App) restoresOnReopen(url string) bool {
-	if a.sessionWindows() == nil || a.deps.ReopenRestoreUC == nil || a.tabCoord == nil || len(a.browserWindows) > 0 {
+	if a.sessionWindows() == nil || a.deps.AutoRestoreUC == nil || a.tabCoord == nil || len(a.browserWindows) > 0 {
 		return false
 	}
 	cfg := a.runtimeConfigSnapshot().UI
-	startupURL := domainurl.ResolveBrowserStartupURL("", cfg.Workspace.StartupURL)
-	return cfg.Session.AutoRestore && domainurl.Normalize(url) == domainurl.Normalize(startupURL)
+	return cfg.Session.AutoRestore && domainurl.OpensStartupPage(url, cfg.Workspace.StartupURL)
 }
 
 // restoreIntoReopenedWindow shows shell at once and fills it when the last session is
@@ -120,7 +119,7 @@ func (a *App) restoreIntoReopenedWindow(shell *browserWindow, url string) {
 	a.activateBrowserWindow(shell)
 	ctx := a.sessionContext()
 	go func() {
-		state, err := a.deps.ReopenRestoreUC.Execute(ctx)
+		state, err := a.deps.AutoRestoreUC.Execute(ctx)
 		a.postMain("ui.restore_reopened_window", func() {
 			a.finishReopenedWindow(ctx, shell, url, state, err)
 		})

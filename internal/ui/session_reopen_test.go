@@ -59,7 +59,9 @@ func newReopenFixture(t *testing.T) *reopenFixture {
 		Return(entity.SnapshotFromWindowTabLists("closed", windows, 1, ended), nil).Maybe()
 	current := portmocks.NewMockCurrentSessionProvider(t)
 	current.EXPECT().CurrentSessionID().Return("new").Maybe()
-	f.app.deps.ReopenRestoreUC = usecase.NewRestoreReopenedSessionUseCase(f.sessions, current,
+	sessions.EXPECT().ListActiveBrowser(mock.Anything).Return(nil, nil).Maybe()
+	f.app.deps.AutoRestoreUC = usecase.NewAutoRestoreSessionUseCase(f.sessions, current,
+		usecase.NewCleanupSessionsUseCase(sessions, nil, portmocks.NewMockSessionLeaseStore(t)),
 		usecase.NewGetLastRestorableSessionUseCase(sessions, states))
 
 	cfg := &config.Config{}

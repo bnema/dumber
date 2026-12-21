@@ -432,7 +432,8 @@ func runGUIWithProfile(cfg *config.Config, timing startupTiming, profile runtime
 		ui.EnsureAdwaitaInitialized()
 	})
 
-	needsEagerDB := restoreSessionID != "" || cfg.Session.AutoRestore
+	autoRestore := autoRestores(cfg)
+	needsEagerDB := restoreSessionID != "" || autoRestore
 
 	engine, repos, dbCleanup, err := initStackAndRepos(ctx, cfg, initResult, needsEagerDB)
 	if err != nil {
@@ -443,7 +444,7 @@ func runGUIWithProfile(cfg *config.Config, timing startupTiming, profile runtime
 	}
 	timer.Mark("db_webkit_parallel")
 
-	ctx, browserSession, sessionCleanup, err := initBrowserSession(ctx, cfg, repos)
+	ctx, browserSession, sessionCleanup, err := initBrowserSession(ctx, cfg, repos, !needsEagerDB)
 	if err != nil {
 		return reportBrowserSessionStartupError(bootstrapLog, err)
 	}
@@ -460,8 +461,8 @@ func runGUIWithProfile(cfg *config.Config, timing startupTiming, profile runtime
 
 	useCases := createUseCases(ctx, repos, cfg)
 	defer useCases.Close()
-	if needsEagerDB {
-		handleAutoRestore(ctx, cfg, useCases, browserSession.Session.ID)
+	if autoRestore {
+		handleAutoRestore(ctx, newAutoRestoreUC(useCases, browserSession))
 	}
 
 	idleInhibitor := idle.NewPortalInhibitor(ctx)
@@ -721,8 +722,8 @@ func initBrowserSession(
 	ctx context.Context,
 	cfg *config.Config,
 	repos *repositories,
+	deferPersist bool,
 ) (context.Context, *bootstrap.BrowserSession, func(), error) {
-	deferPersist := restoreSessionID == "" && !cfg.Session.AutoRestore
 	browserSession, sessionCtx, err := bootstrap.StartBrowserSession(ctx, cfg, repos.session, deferPersist)
 	if err != nil {
 		return ctx, nil, nil, err
@@ -762,8 +763,7 @@ func buildAndConfigureApp(
 		return nil, err
 	}
 	uiDeps.SessionWindows = browserSession.Lifecycle
-	uiDeps.ReopenRestoreUC = usecase.NewRestoreReopenedSessionUseCase(
-		browserSession.Lifecycle, browserSession.Lifecycle, useCases.lastRestorable)
+	uiDeps.AutoRestoreUC = newAutoRestoreUC(useCases, browserSession)
 	configureDeferredInit(uiDeps, cfg, browserSession)
 	if initResult.RuntimeProfile.InstanceRoot != "" {
 		uiDeps.ApplicationID = ui.AppID + ".instance." + initResult.RuntimeProfile.InstanceAppIDSuffix
@@ -939,29 +939,26 @@ func logDeferredInitResults(ctx context.Context, result bootstrap.DeferredInitRe
 	log.Debug().Dur("duration", result.Duration).Msg("deferred init complete")
 }
 
-func handleAutoRestore(
-	ctx context.Context,
-	cfg *config.Config,
-	uc *useCases,
-	currentSessionID entity.SessionID,
-) {
-	if !cfg.Session.AutoRestore || restoreSessionID != "" {
-		return
-	}
-	log := logging.FromContext(ctx)
-	out, err := uc.lastRestorable.Execute(ctx, usecase.GetLastRestorableSessionInput{
-		ExcludeSessionID: currentSessionID,
-	})
+// autoRestores reports whether this launch shows the last session: auto-restore is on
+// and the launch named neither a session nor a page.
+func autoRestores(cfg *config.Config) bool {
+	return cfg.Session.AutoRestore && restoreSessionID == "" &&
+		domainurl.OpensStartupPage(initialURL, cfg.Workspace.StartupURL)
+}
+
+func newAutoRestoreUC(uc *useCases, session *bootstrap.BrowserSession) *usecase.AutoRestoreSessionUseCase {
+	return usecase.NewAutoRestoreSessionUseCase(session.Lifecycle, session.Lifecycle, session.Cleanup, uc.lastRestorable)
+}
+
+// handleAutoRestore selects the last session as the one to restore, if there is one.
+func handleAutoRestore(ctx context.Context, autoRestore *usecase.AutoRestoreSessionUseCase) {
+	state, err := autoRestore.Execute(ctx)
 	if err != nil {
-		log.Warn().Err(err).Msg("auto-restore: failed to find restorable session")
+		logging.FromContext(ctx).Warn().Err(err).Msg("auto-restore: failed to find restorable session")
 		return
 	}
-	if out.SessionID != "" {
-		restoreSessionID = string(out.SessionID)
-		log.Info().
-			Str("session_id", restoreSessionID).
-			Int("tabs", len(out.State.Tabs)).
-			Msg("auto-restore: found last session")
+	if state != nil {
+		restoreSessionID = string(state.SessionID)
 	}
 }
 

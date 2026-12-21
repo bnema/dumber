@@ -38,6 +38,8 @@ type BrowserSession struct {
 
 	// Lifecycle names the current session and moves the process to the next one.
 	Lifecycle *usecase.BrowserSessionLifecycleUseCase
+	// Cleanup ends the sessions that crashed processes left active.
+	Cleanup *usecase.CleanupSessionsUseCase
 
 	reportsMu        sync.RWMutex
 	crashReportPaths []string
@@ -127,6 +129,7 @@ func StartBrowserSession(
 		Session:    session,
 		Logger:     logger,
 		LogCleanup: func() { _ = logFile.Close() },
+		Cleanup:    cleanupUC,
 	}
 	// Compute and log the session log file path early so the user can
 	// copy-paste it from the console output.

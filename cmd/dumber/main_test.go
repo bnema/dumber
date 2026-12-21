@@ -396,3 +396,29 @@ func TestBrowseForwardExitPreservesRestoreOwnership(t *testing.T) {
 		}
 	}
 }
+
+func TestAutoRestores(t *testing.T) {
+	previousURL, previousID := initialURL, restoreSessionID
+	t.Cleanup(func() { initialURL, restoreSessionID = previousURL, previousID })
+
+	for name, tt := range map[string]struct {
+		off         bool
+		url, sessID string
+		want        bool
+	}{
+		"plain launch":     {url: "https://start.example", want: true},
+		"explicit page":    {url: "https://clicked.example"},
+		"explicit session": {url: "https://start.example", sessID: "20260101_120000_abcd"},
+		"setting off":      {off: true, url: "https://start.example"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg := &config.Config{}
+			cfg.Session.AutoRestore = !tt.off
+			cfg.Workspace.StartupURL = "https://start.example"
+			initialURL, restoreSessionID = tt.url, tt.sessID
+			if got := autoRestores(cfg); got != tt.want {
+				t.Fatalf("autoRestores() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
