@@ -14,8 +14,9 @@ type CurrentSessionProvider interface {
 	CurrentSessionID() entity.SessionID
 }
 
-// BrowserSessionWindows moves a process that outlives its last window from one
-// browser session to the next. The UI reports window transitions on its own thread;
+// BrowserSessionWindows follows the windows of the process: it saves the browser
+// session at quit, and moves a process that outlives its last window from one session
+// to the next. The UI reports window transitions on its own thread;
 // neither call waits for the database.
 type BrowserSessionWindows interface {
 	// BindSnapshots attaches the snapshot service, which is created after the
@@ -28,6 +29,10 @@ type BrowserSessionWindows interface {
 	// once, from another goroutine, when the session is ended or has taken too
 	// long.
 	LastWindowClosing(ctx context.Context, settled func()) bool
+	// Quitting captures the unsaved state of the current session and saves it in the
+	// background. The session stays current until the process ends it. Later changes
+	// are ignored.
+	Quitting(ctx context.Context)
 	// AwaitSettled waits, for a limited time, until the closed sessions are ended,
 	// so they can be restored. It fails when one could not be ended. It must not run
 	// on the UI thread.

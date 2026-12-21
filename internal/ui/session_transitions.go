@@ -13,8 +13,8 @@ import (
 // sessionSettleSource is the residency work source for a session being ended.
 const sessionSettleSource = "browser-session"
 
-// sessionWindows returns the port that follows the window transitions, or nil when
-// the process exits with its last window: that exit ends the session itself.
+// sessionWindows returns the port for the moves from one session to the next, or nil
+// when the process exits with its last window: that exit ends the session itself.
 func (a *App) sessionWindows() port.BrowserSessionWindows {
 	if a == nil || a.deps == nil || !a.residency.Enabled() {
 		return nil
@@ -30,12 +30,19 @@ func (a *App) sessionContext() context.Context {
 }
 
 func (a *App) bindSessionSnapshots() {
-	sessions := a.sessionWindows()
-	if sessions == nil {
+	if a.deps.SessionWindows == nil {
 		return
 	}
 	if snapshots, ok := a.snapshotService.(port.SessionSnapshots); ok {
-		sessions.BindSnapshots(snapshots)
+		a.deps.SessionWindows.BindSnapshots(snapshots)
+	}
+}
+
+// noteQuitting captures the session before its windows are torn down, with or without
+// residency.
+func (a *App) noteQuitting() {
+	if a.deps != nil && a.deps.SessionWindows != nil {
+		a.deps.SessionWindows.Quitting(a.sessionContext())
 	}
 }
 

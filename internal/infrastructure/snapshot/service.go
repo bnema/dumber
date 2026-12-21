@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -19,6 +20,11 @@ const (
 	defaultSnapshotIntervalMs = 5000
 	maxFKRetries              = 3
 	fkRetryDelay              = 100 * time.Millisecond
+
+	// runningCaptureWait bounds how long a final save waits for the capture of a save
+	// that was running at the seal. A capture made while the windows existed is handed
+	// over within moments; one still waiting for the UI thread can only miss them.
+	runningCaptureWait = 100 * time.Millisecond
 )
 
 // Compile-time interface check.
@@ -53,9 +59,9 @@ type Service struct {
 	// tell that its capture may belong to another one.
 	sealed bool
 	epoch  uint64
-	// writeMu orders database writes: a save that passed its epoch check
-	// finishes before the sealed snapshot of the same session is written.
-	writeMu sync.Mutex
+	// writing holds one token and orders database writes: a save that passed its
+	// epoch check finishes before the sealed snapshot of the same session is written.
+	writing chan struct{}
 
 	// Drain boundary for the residency quiescence contract. inflight
 	// counts an executing capture/database save; lastErr records the
@@ -63,6 +69,7 @@ type Service struct {
 	// for reporting and later retry. Failed writes are settled-but-failed:
 	// the drain terminates instead of looping forever on dirty.
 	inflight  atomic.Int32
+	running   []*runningSave // the saves counted by inflight, oldest first
 	lastErr   error
 	onSettled []func()
 }
@@ -82,6 +89,7 @@ func NewService(
 		interval:   time.Duration(intervalMs) * time.Millisecond,
 		retries:    maxFKRetries,
 		retryDelay: fkRetryDelay,
+		writing:    make(chan struct{}, 1),
 	}
 }
 
@@ -124,15 +132,25 @@ func (s *Service) SetReady(id entity.SessionID) {
 	}()
 }
 
+// runningSave is a save between its claim and its end.
+type runningSave struct {
+	captured chan struct{}          // closed when input is final
+	input    *usecase.SnapshotInput // nil when nothing usable was captured
+	done     chan struct{}          // closed when the save ended
+	saved    bool                   // set before done is closed
+}
+
 // Seal implements port.SessionSnapshots. Saves scheduled or running for the
-// session are dropped, so the capture made here covers their changes.
+// session are dropped, so the capture made here covers their changes. The windows
+// may already be torn down, though. When their latest change is with a running save,
+// a capture without tabs says nothing new: the state of that save stays the final one.
 func (s *Service) Seal(id entity.SessionID) port.SealedSnapshot {
 	s.mu.Lock()
 	if s.sealed || s.stopped {
 		s.mu.Unlock()
 		return &sealedSnapshot{service: s}
 	}
-	unsaved := s.dirty || s.inflight.Load() > 0
+	dirty, running := s.dirty, slices.Clone(s.running)
 	if s.timer != nil {
 		s.timer.Stop()
 		s.timer = nil
@@ -145,10 +163,13 @@ func (s *Service) Seal(id entity.SessionID) port.SealedSnapshot {
 	s.lastErr = nil
 	s.mu.Unlock()
 
-	if !unsaved {
+	if !dirty && len(running) == 0 {
 		return &sealedSnapshot{service: s}
 	}
 	input, ok := s.capture(id)
+	if !dirty && (!ok || !hasTabs(&input)) {
+		return &sealedSnapshot{service: s, running: running}
+	}
 	if !ok {
 		return &sealedSnapshot{service: s, err: port.ErrSnapshotUnavailable}
 	}
@@ -171,24 +192,82 @@ func (s *Service) Unseal() {
 type sealedSnapshot struct {
 	service *Service
 	input   *usecase.SnapshotInput
+	running []*runningSave // holds the final state when input is nil
 	err     error
 }
 
 // Flush implements port.SealedSnapshot. It does not count as service activity: the
 // session lifecycle waits for it, with its own limit.
 func (f *sealedSnapshot) Flush(ctx context.Context) error {
+	if len(f.running) > 0 {
+		return f.flushRunning(ctx)
+	}
 	if f.input == nil {
 		return f.err
 	}
-	s := f.service
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	return s.executeWithRetry(ctx, *f.input)
+	return f.write(ctx, f.input)
 }
 
-// Stop stops the service and saves final state, then joins an
-// already-running save within a bounded wait so shutdown observes the
-// drain barrier instead of racing it. The wait never blocks forever.
+// flushRunning lets the newest running save that captured tabs finish, and writes its
+// state again if that save failed or was dropped.
+func (f *sealedSnapshot) flushRunning(ctx context.Context) error {
+	waitCtx, cancel := context.WithTimeout(ctx, runningCaptureWait)
+	defer cancel()
+	for _, save := range slices.Backward(f.running) {
+		select {
+		case <-save.captured:
+		case <-waitCtx.Done():
+			// A newer save may have used up the wait: this one can still be ready.
+			select {
+			case <-save.captured:
+			default:
+				continue
+			}
+		}
+		if !hasTabs(save.input) {
+			continue
+		}
+		select {
+		case <-save.done:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		if save.saved {
+			return nil
+		}
+		return f.write(ctx, save.input)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return port.ErrSnapshotUnavailable
+}
+
+func (f *sealedSnapshot) write(ctx context.Context, input *usecase.SnapshotInput) error {
+	s := f.service
+	if err := s.acquireWrite(ctx); err != nil {
+		return err
+	}
+	defer s.releaseWrite()
+	return s.executeWithRetry(ctx, *input)
+}
+
+func hasTabs(input *usecase.SnapshotInput) bool {
+	if input == nil {
+		return false
+	}
+	if input.TabList != nil && input.TabList.Count() > 0 {
+		return true
+	}
+	return slices.ContainsFunc(input.Windows, func(w entity.WindowTabListState) bool {
+		return w.Tabs != nil && w.Tabs.Count() > 0
+	})
+}
+
+// Stop stops the service. When the session was sealed, its final state is already
+// captured and written by the session lifecycle: Stop returns at once, because a
+// save still running may need the calling thread for its capture. Otherwise Stop
+// saves the final state, then joins a running save within a bounded wait.
 // Latching stopped also prevents any later debounce from scheduling work
 // on the dead service.
 func (s *Service) Stop(ctx context.Context) error {
@@ -201,7 +280,11 @@ func (s *Service) Stop(ctx context.Context) error {
 		s.timer = nil
 	}
 	s.stopped = true
+	sealed := s.sealed
 	s.mu.Unlock()
+	if sealed {
+		return nil
+	}
 
 	// Final save on shutdown
 	err := s.SaveNow(ctx)
@@ -308,30 +391,36 @@ func (s *Service) saveSnapshot(ctx context.Context) error {
 	s.dirty = false
 	s.lastErr = nil
 	epoch := s.epoch
+	save := &runningSave{captured: make(chan struct{}), done: make(chan struct{})}
+	s.running = append(s.running, save)
 	s.inflight.Add(1)
 	s.mu.Unlock()
 
 	defer func() {
+		s.mu.Lock()
+		s.running = slices.DeleteFunc(s.running, func(r *runningSave) bool { return r == save })
 		s.inflight.Add(-1)
+		s.mu.Unlock()
+		close(save.done)
 		s.notifyIfSettled()
 	}()
 
-	sessionID := s.provider.GetSessionID()
-
+	sessionID, input, ok := s.captureRunning(epoch, save)
 	if sessionID == "" {
 		s.retryLater(epoch)
 		return nil
 	}
-
-	input, ok := s.capture(sessionID)
 	if !ok {
 		s.retryLater(epoch)
 		logging.FromContext(ctx).Warn().Msg("window snapshot unavailable; keeping session snapshot dirty")
 		return nil
 	}
 
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
+	if err := s.acquireWrite(ctx); err != nil {
+		s.failSave(epoch, err)
+		return err
+	}
+	defer s.releaseWrite()
 	if !s.inEpoch(epoch) {
 		logging.FromContext(ctx).Debug().Str("session_id", string(sessionID)).
 			Msg("dropped snapshot of a session that no longer owns the windows")
@@ -341,9 +430,39 @@ func (s *Service) saveSnapshot(ctx context.Context) error {
 		s.failSave(epoch, err)
 		return err
 	}
+	save.saved = true
 
 	return nil
 }
+
+// captureRunning captures the windows for a running save and hands the result to a
+// seal made meanwhile. No window opens while the service is sealed, so the capture
+// belongs to the save's session until the service is unsealed.
+func (s *Service) captureRunning(epoch uint64, save *runningSave) (entity.SessionID, usecase.SnapshotInput, bool) {
+	defer close(save.captured)
+	sessionID := s.provider.GetSessionID()
+	if sessionID == "" {
+		return "", usecase.SnapshotInput{}, false
+	}
+	input, ok := s.capture(sessionID)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if ok && (s.epoch == epoch || s.sealed && s.epoch == epoch+1) {
+		save.input = &input
+	}
+	return sessionID, input, ok
+}
+
+func (s *Service) acquireWrite(ctx context.Context) error {
+	select {
+	case s.writing <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (s *Service) releaseWrite() { <-s.writing }
 
 func (s *Service) inEpoch(epoch uint64) bool {
 	s.mu.Lock()
@@ -398,6 +517,9 @@ func (s *Service) Active() bool {
 	defer s.mu.Unlock()
 	if s.inflight.Load() > 0 {
 		return true
+	}
+	if s.stopped {
+		return false // Nothing can start a save anymore.
 	}
 	if s.timer != nil {
 		return true

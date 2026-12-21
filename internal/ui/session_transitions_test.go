@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 
+	"bnema.dev/dumber/internal/application/port"
 	portmocks "bnema.dev/dumber/internal/application/port/mocks"
 	"bnema.dev/dumber/internal/application/usecase"
 	"bnema.dev/dumber/internal/domain/entity"
@@ -178,7 +179,41 @@ func TestSessionTransitions_UnregisteredWindowEndsSession(t *testing.T) {
 	require.Len(t, f.settled, 1)
 }
 
-// With timeout 0 the session port sees nothing (the mock has no expectations) and
+func TestSessionTransitions_QuitIsReportedWithoutResidency(t *testing.T) {
+	for _, timeout := range []time.Duration{0, time.Minute} {
+		f := newSessionTransitionFixture(t, timeout)
+		f.sessions.EXPECT().Quitting(mock.Anything).Run(func(context.Context) {
+			f.tabsAtClose = append(f.tabsAtClose, f.snapshotTabs())
+		}).Once()
+		f.app.noteQuitting()
+		require.Equal(t, []int{1}, f.tabsAtClose)
+
+		f.app.snapshotService = rotatingSnapshots{f.saves, portmocks.NewMockSessionSnapshots(t)}
+		f.sessions.EXPECT().BindSnapshots(f.app.snapshotService).Once()
+		f.app.bindSessionSnapshots()
+	}
+}
+
+// rotatingSnapshots combines both snapshot ports, as the real service does.
+type rotatingSnapshots struct {
+	port.SnapshotService
+	rotation port.SessionSnapshots
+}
+
+func (s rotatingSnapshots) Seal(id entity.SessionID) port.SealedSnapshot { return s.rotation.Seal(id) }
+func (s rotatingSnapshots) Unseal()                                      { s.rotation.Unseal() }
+
+// Stop returns at once only when the session is already sealed: before that, it waits
+// for a running save, which may need the calling thread.
+func TestOnShutdown_SealsSessionBeforeStoppingSnapshots(t *testing.T) {
+	f := newSessionTransitionFixture(t, 0)
+	quitting := f.sessions.EXPECT().Quitting(mock.Anything).Once()
+	f.saves.EXPECT().Stop(mock.Anything).Return(nil).Once().NotBefore(quitting)
+	app := &App{deps: f.app.deps, snapshotService: f.saves, cancel: func(error) {}}
+	app.onShutdown(context.Background())
+}
+
+// With timeout 0 no window transition is reported (the mock has no expectations) and
 // the process quits with its last window. The final save then runs after the window
 // is gone, so a last-tab close leaves no tab for it.
 func TestSessionTransitions_DisabledResidencyKeepsExitPath(t *testing.T) {

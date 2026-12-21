@@ -15,8 +15,8 @@ import (
 const (
 	// sessionSettleLimit bounds how long ending a session may delay idle expiry.
 	sessionSettleLimit = 5 * time.Second
-	// sessionCloseWait bounds how long process exit waits for store work that is
-	// already running.
+	// sessionCloseWait bounds how long process exit waits for the store, and how long
+	// the only attempt to save a session row may take at quit.
 	sessionCloseWait = 10 * time.Second
 )
 
@@ -49,8 +49,9 @@ var (
 	_ port.BrowserSessionWindows  = (*BrowserSessionLifecycleUseCase)(nil)
 )
 
-// managedSession is one session of this process. session, sealed and endedAt are
-// set under mu before the store work reads them; the rest belongs to that work.
+// managedSession is one session of this process. session never changes, sealed is
+// guarded by mu, and endedAt is set under mu before the session is retired. The rest
+// belongs to the store work.
 type managedSession struct {
 	session *entity.Session
 	sealed  port.SealedSnapshot
@@ -132,6 +133,58 @@ func (uc *BrowserSessionLifecycleUseCase) LastWindowClosing(ctx context.Context,
 	return true
 }
 
+// Quitting implements port.BrowserSessionWindows. The session is not ended here: a
+// crash during the rest of the shutdown must still be detected at the next start.
+func (uc *BrowserSessionLifecycleUseCase) Quitting(ctx context.Context) {
+	if !uc.sealCurrent() {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sessionSettleLimit)
+	go func() {
+		defer cancel()
+		if err := uc.saveCurrent(ctx); err != nil {
+			logging.FromContext(ctx).Warn().Err(err).Msg("final session snapshot not saved yet; it is tried again at exit")
+		}
+	}()
+}
+
+// sealCurrent takes the final state of the current session and reports whether it
+// did. The session stays current.
+func (uc *BrowserSessionLifecycleUseCase) sealCurrent() bool {
+	uc.transitions.Lock()
+	defer uc.transitions.Unlock()
+
+	uc.mu.RLock()
+	current, snapshots, closed := uc.current, uc.snapshots, uc.closed
+	uc.mu.RUnlock()
+	if current == nil || snapshots == nil || closed || current.sealed != nil {
+		return false
+	}
+	sealed := snapshots.Seal(current.session.ID)
+
+	uc.mu.Lock()
+	defer uc.mu.Unlock()
+	current.sealed = sealed
+	return true
+}
+
+func (uc *BrowserSessionLifecycleUseCase) saveCurrent(ctx context.Context) error {
+	uc.mu.RLock()
+	current := uc.current
+	uc.mu.RUnlock()
+	if current == nil {
+		return nil // Close already owns it.
+	}
+	if err := uc.acquireWork(ctx); err != nil {
+		return err
+	}
+	defer uc.releaseWork()
+	if err := uc.begin(ctx, current, sessionCloseWait); err != nil {
+		return err
+	}
+	return uc.flushSealed(ctx, current)
+}
+
 // AwaitSettled implements port.BrowserSessionWindows.
 func (uc *BrowserSessionLifecycleUseCase) AwaitSettled(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, sessionSettleLimit)
@@ -152,8 +205,8 @@ func (uc *BrowserSessionLifecycleUseCase) Retire() bool {
 	if current == nil || closed {
 		return false
 	}
-	var sealed port.SealedSnapshot
-	if snapshots != nil {
+	sealed := current.sealed // Set when the process is quitting.
+	if sealed == nil && snapshots != nil {
 		sealed = snapshots.Seal(current.session.ID)
 	}
 
@@ -198,7 +251,7 @@ func (uc *BrowserSessionLifecycleUseCase) Activate(ctx context.Context) error {
 	defer uc.releaseWork()
 	// A session that could not be ended is logged and kept for a later try: it must
 	// not prevent the next one from starting.
-	_ = uc.settleRetired(ctx)
+	_ = uc.settleRetired(ctx, 0)
 
 	uc.mu.RLock()
 	current, snapshots := uc.current, uc.snapshots
@@ -206,7 +259,7 @@ func (uc *BrowserSessionLifecycleUseCase) Activate(ctx context.Context) error {
 	if current == nil {
 		return nil
 	}
-	if err := uc.begin(ctx, current); err != nil {
+	if err := uc.begin(ctx, current, 0); err != nil {
 		return err
 	}
 	if snapshots != nil {
@@ -222,7 +275,7 @@ func (uc *BrowserSessionLifecycleUseCase) Settle(ctx context.Context) error {
 		return err
 	}
 	defer uc.releaseWork()
-	return uc.settleRetired(ctx)
+	return uc.settleRetired(ctx, 0)
 }
 
 // acquireWork takes the store token. A free token is taken even when ctx is done,
@@ -243,9 +296,9 @@ func (uc *BrowserSessionLifecycleUseCase) acquireWork(ctx context.Context) error
 
 func (uc *BrowserSessionLifecycleUseCase) releaseWork() { <-uc.work }
 
-// Close ends every session of the process. No session can start afterwards. Store
-// work that hangs cannot hold the process: Close then gives up, and the next start
-// finds the session abandoned, as after a crash.
+// Close ends every session of the process. No session can start afterwards. A store
+// that hangs cannot hold the process: Close then gives up, and the next start finds
+// the session abandoned, as after a crash.
 func (uc *BrowserSessionLifecycleUseCase) Close(ctx context.Context) error {
 	uc.transitions.Lock()
 	uc.mu.Lock()
@@ -258,17 +311,18 @@ func (uc *BrowserSessionLifecycleUseCase) Close(ctx context.Context) error {
 	uc.mu.Unlock()
 	uc.transitions.Unlock()
 
-	waitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sessionCloseWait)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sessionCloseWait)
 	defer cancel()
-	if err := uc.acquireWork(waitCtx); err != nil {
+	if err := uc.acquireWork(ctx); err != nil {
 		logging.FromContext(ctx).Error().Err(err).Msg("browser session left open: earlier work did not finish")
 		return err
 	}
 	defer uc.releaseWork()
-	return uc.settleRetired(ctx)
+	return uc.settleRetired(ctx, sessionCloseWait)
 }
 
-func (uc *BrowserSessionLifecycleUseCase) settleRetired(ctx context.Context) error {
+// settleRetired ends the retired sessions. beginLimit is the one of begin.
+func (uc *BrowserSessionLifecycleUseCase) settleRetired(ctx context.Context, beginLimit time.Duration) error {
 	uc.mu.Lock()
 	pending := uc.retired
 	uc.retired = nil
@@ -277,7 +331,7 @@ func (uc *BrowserSessionLifecycleUseCase) settleRetired(ctx context.Context) err
 	var failed []*managedSession
 	var errs []error
 	for _, s := range pending {
-		if err := uc.end(ctx, s); err != nil {
+		if err := uc.end(ctx, s, beginLimit); err != nil {
 			logging.FromContext(ctx).Error().Err(err).
 				Str("session_id", string(s.session.ID)).Msg("failed to end browser session")
 			failed = append(failed, s)
@@ -291,7 +345,10 @@ func (uc *BrowserSessionLifecycleUseCase) settleRetired(ctx context.Context) err
 	return errors.Join(errs...)
 }
 
-func (uc *BrowserSessionLifecycleUseCase) begin(ctx context.Context, s *managedSession) error {
+// begin saves the session row, in a single attempt. Opening the database for the first
+// time may be slow, and without a row no tab is saved for the whole run: only work done
+// at quit sets a limit.
+func (uc *BrowserSessionLifecycleUseCase) begin(ctx context.Context, s *managedSession, limit time.Duration) error {
 	if s.begun {
 		return s.beginErr
 	}
@@ -299,7 +356,13 @@ func (uc *BrowserSessionLifecycleUseCase) begin(ctx context.Context, s *managedS
 	// The only attempt to save the session must survive a caller that gives up.
 	ctx = context.WithoutCancel(ctx)
 	uc.journal.Starting(ctx, s.session)
-	s.lease, s.beginErr = uc.lifetime.Begin(ctx, s.session)
+	saveCtx := ctx
+	if limit > 0 {
+		var cancel context.CancelFunc
+		saveCtx, cancel = context.WithTimeout(ctx, limit)
+		defer cancel()
+	}
+	s.lease, s.beginErr = uc.lifetime.Begin(saveCtx, s.session)
 	if s.beginErr == nil {
 		uc.journal.Started(ctx, s.session)
 	}
@@ -309,10 +372,10 @@ func (uc *BrowserSessionLifecycleUseCase) begin(ctx context.Context, s *managedS
 // end records a session that never reached the store first, so a very short run
 // still appears in the history. After an error it can be called again: it holds the
 // only copy of the final snapshot, and repeats only the steps that failed.
-func (uc *BrowserSessionLifecycleUseCase) end(ctx context.Context, s *managedSession) error {
+func (uc *BrowserSessionLifecycleUseCase) end(ctx context.Context, s *managedSession, beginLimit time.Duration) error {
 	var flushErr error
-	if uc.begin(ctx, s) == nil {
-		flushErr = flushSealed(ctx, s)
+	if uc.begin(ctx, s, beginLimit) == nil {
+		flushErr = uc.flushSealed(ctx, s)
 	}
 	var endErr error
 	if !s.ended {
@@ -327,11 +390,14 @@ func (uc *BrowserSessionLifecycleUseCase) end(ctx context.Context, s *managedSes
 	return errors.Join(flushErr, endErr)
 }
 
-func flushSealed(ctx context.Context, s *managedSession) error {
-	if s.sealed == nil || s.flushed {
+func (uc *BrowserSessionLifecycleUseCase) flushSealed(ctx context.Context, s *managedSession) error {
+	uc.mu.RLock()
+	sealed := s.sealed
+	uc.mu.RUnlock()
+	if sealed == nil || s.flushed {
 		return nil
 	}
-	err := s.sealed.Flush(ctx)
+	err := sealed.Flush(ctx)
 	if errors.Is(err, port.ErrSnapshotUnavailable) {
 		// Nothing was captured: the last regular snapshot stays the final one.
 		logging.FromContext(ctx).Error().Err(err).

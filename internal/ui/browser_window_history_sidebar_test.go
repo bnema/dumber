@@ -11,7 +11,6 @@ import (
 	"bnema.dev/dumber/internal/application/usecase"
 	"bnema.dev/dumber/internal/domain/entity"
 	"bnema.dev/dumber/internal/infrastructure/config"
-	"bnema.dev/dumber/internal/shared/syncdispatch"
 	"bnema.dev/dumber/internal/ui/component"
 	"bnema.dev/dumber/internal/ui/coordinator"
 	contentcoord "bnema.dev/dumber/internal/ui/coordinator/content"
@@ -919,32 +918,34 @@ func TestBrowserWindow_ClearShellStateClearsHistorySidebarReloader(t *testing.T)
 	assert.Nil(t, bw.historySidebarReloader)
 }
 
-func TestHistoryChangeAdapter_DispatchesBeforeRefreshingSidebars(t *testing.T) {
+func TestHistoryChangeAdapter_QueuesSidebarRefresh(t *testing.T) {
 	reloader := &recordingHistorySidebarReloader{}
 	bw := &browserWindow{id: "window-1", sidebarVisible: true, historySidebarReloader: reloader}
-	var dispatched bool
-	var directCalls int
+	var queued []func()
 	app := &App{
 		browserWindows: map[string]*browserWindow{bw.id: bw},
-		dispatchOnMainThread: func(label string, fn func()) syncdispatch.SyncDispatchResult {
-			dispatched = true
+		postOnMainThread: func(label string, fn func()) {
 			assert.Equal(t, "ui.history_sidebar_refresh", label)
-			assert.Zero(t, reloader.calls, "sidebar must not be touched before main-thread dispatch runs")
-			directCalls = reloader.calls
-			fn()
-			return syncdispatch.SyncDispatchResult{Label: label, Status: syncdispatch.SyncDispatchCompleted}
+			queued = append(queued, fn)
 		},
 	}
+	change := dto.HistoryChange{Reasons: []dto.HistoryChangeReason{dto.HistoryChangeReasonVisit}}
 
-	newHistoryChangeAdapter(app).OnHistoryChanged(t.Context(), dto.HistoryChange{Reasons: []dto.HistoryChangeReason{dto.HistoryChangeReasonVisit}})
-
-	assert.True(t, dispatched)
-	assert.Zero(t, directCalls)
-	assert.Equal(t, 1, reloader.calls)
+	newHistoryChangeAdapter(app).OnHistoryChanged(t.Context(), change)
+	newHistoryChangeAdapter(app).OnHistoryChanged(t.Context(), change)
+	require.Len(t, queued, 2)
+	assert.Zero(t, reloader.calls, "sidebar must not be touched outside the main thread")
+	queued[0]()
 	assert.Equal(t, []string{"visit"}, reloader.reasons)
+
+	app.shutdownStarted.Store(true)
+	queued[1]()
+	newHistoryChangeAdapter(app).OnHistoryChanged(t.Context(), change)
+	assert.Len(t, queued, 2, "nothing is queued once shutdown has started")
+	assert.Equal(t, 1, reloader.calls, "a queued refresh is dropped once shutdown has started")
 }
 
-func TestHistoryChangeAdapter_SkipsRefreshWithoutDispatcher(t *testing.T) {
+func TestHistoryChangeAdapter_SkipsRefreshWithoutMainThreadQueue(t *testing.T) {
 	reloader := &recordingHistorySidebarReloader{}
 	bw := &browserWindow{id: "window-1", sidebarVisible: true, historySidebarReloader: reloader}
 	app := &App{browserWindows: map[string]*browserWindow{bw.id: bw}}

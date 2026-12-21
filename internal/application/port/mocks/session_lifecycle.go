@@ -276,6 +276,46 @@ func (_c *MockBrowserSessionWindows_LastWindowClosing_Call) RunAndReturn(run fun
 	return _c
 }
 
+// Quitting provides a mock function for the type MockBrowserSessionWindows
+func (_mock *MockBrowserSessionWindows) Quitting(ctx context.Context) {
+	_mock.Called(ctx)
+	return
+}
+
+// MockBrowserSessionWindows_Quitting_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'Quitting'
+type MockBrowserSessionWindows_Quitting_Call struct {
+	*mock.Call
+}
+
+// Quitting is a helper method to define mock.On call
+//   - ctx context.Context
+func (_e *MockBrowserSessionWindows_Expecter) Quitting(ctx any) *MockBrowserSessionWindows_Quitting_Call {
+	return &MockBrowserSessionWindows_Quitting_Call{Call: _e.mock.On("Quitting", ctx)}
+}
+
+func (_c *MockBrowserSessionWindows_Quitting_Call) Run(run func(ctx context.Context)) *MockBrowserSessionWindows_Quitting_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		run(
+			arg0,
+		)
+	})
+	return _c
+}
+
+func (_c *MockBrowserSessionWindows_Quitting_Call) Return() *MockBrowserSessionWindows_Quitting_Call {
+	_c.Call.Return()
+	return _c
+}
+
+func (_c *MockBrowserSessionWindows_Quitting_Call) RunAndReturn(run func(ctx context.Context)) *MockBrowserSessionWindows_Quitting_Call {
+	_c.Run(run)
+	return _c
+}
+
 // WindowOpening provides a mock function for the type MockBrowserSessionWindows
 func (_mock *MockBrowserSessionWindows) WindowOpening(ctx context.Context) {
 	_mock.Called(ctx)
