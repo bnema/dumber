@@ -74,9 +74,7 @@ func (fs *FavoritesSidebar) renderForm(fav *entity.Favorite) {
 	if fs == nil || fs.formBox == nil {
 		return
 	}
-	clearBoxChildren(fs.formBox)
-	fs.formCallbacks = nil
-	fs.formTagMatchCallbacks = nil
+	fs.clearForm()
 	fs.formURLEntry = gtk.NewSearchEntry()
 	fs.formTitleEntry = gtk.NewSearchEntry()
 	fs.formTagSearch = gtk.NewSearchEntry()
@@ -101,11 +99,11 @@ func (fs *FavoritesSidebar) renderForm(fav *entity.Favorite) {
 		placeholder := item.label
 		item.entry.SetPlaceholderText(&placeholder)
 		fs.trackTextInputFocus(&item.entry.Widget, &fs.formCallbacks)
-		fs.formBox.Append(&item.entry.Widget)
+		appendOwned(fs.formBox, &item.entry.Widget)
 	}
 	if fs.formTagMatches != nil {
 		fs.formTagMatches.AddCssClass("favorites-sidebar-form-tag-matches")
-		fs.formBox.Append(&fs.formTagMatches.Widget)
+		appendOwned(fs.formBox, &fs.formTagMatches.Widget)
 	}
 	fs.setupFormTagSearch()
 	fs.formSaveButton = gtk.NewButtonWithLabel("Save")
@@ -115,7 +113,7 @@ func (fs *FavoritesSidebar) renderForm(fav *entity.Favorite) {
 		}
 		fs.formCallbacks = append(fs.formCallbacks, cb)
 		fs.formSaveButton.ConnectClicked(&cb)
-		fs.formBox.Append(&fs.formSaveButton.Widget)
+		appendOwned(fs.formBox, &fs.formSaveButton.Widget)
 	}
 	if fav != nil {
 		fs.formURL = fav.URL
@@ -165,6 +163,44 @@ func (fs *FavoritesSidebar) focusForm() {
 	}))
 }
 
+// openFormMode returns the mode of the displayed form, or none without a form.
+func (fs *FavoritesSidebar) openFormMode() favoritesSidebarMode {
+	if fs.formSaveButton == nil {
+		return favoritesSidebarModeNone
+	}
+	fs.mu.RLock()
+	defer fs.mu.RUnlock()
+	if fs.editingID != 0 {
+		return favoritesSidebarModeEdit
+	}
+	return favoritesSidebarModeAdd
+}
+
+// formShows reports whether the displayed form edits favoriteID.
+func (fs *FavoritesSidebar) formShows(favoriteID entity.FavoriteID) bool {
+	if fs.openFormMode() != favoritesSidebarModeEdit {
+		return false
+	}
+	fs.mu.RLock()
+	defer fs.mu.RUnlock()
+	return fs.editingID == favoriteID
+}
+
+// clearForm releases the form controls and forgets the pointers to them. Must be
+// called without fs.mu: removing a focused entry can run focus handlers.
+func (fs *FavoritesSidebar) clearForm() {
+	entries := []*gtk.SearchEntry{fs.formURLEntry, fs.formTitleEntry, fs.formTagSearch, fs.formShortcutEntry}
+	fs.formURLEntry, fs.formTitleEntry, fs.formTagSearch, fs.formShortcutEntry = nil, nil, nil, nil
+	fs.formTagMatches, fs.formSaveButton = nil, nil
+	fs.formCallbacks, fs.formTagMatchCallbacks = nil, nil
+	clearBoxChildren(fs.formBox)
+	for _, entry := range entries {
+		if entry != nil {
+			fs.forgetTextInput(&entry.Widget)
+		}
+	}
+}
+
 func (fs *FavoritesSidebar) cancelManagement() bool {
 	fs.mu.Lock()
 	if fs.destroyed {
@@ -181,11 +217,10 @@ func (fs *FavoritesSidebar) cancelManagement() bool {
 	}
 	fs.mu.Unlock()
 	if fs.formBox != nil {
+		fs.moveFocusToListFrom(fs.formBox)
 		fs.formBox.SetVisible(false)
-		clearBoxChildren(fs.formBox)
-		fs.formCallbacks = nil
-		fs.formTagMatchCallbacks = nil
 	}
+	fs.clearForm()
 	if fs.tagPromptBox != nil {
 		fs.hideTagPrompt()
 	}
@@ -203,7 +238,10 @@ func (fs *FavoritesSidebar) submitForm() bool {
 	uc := fs.favoritesUC
 	ctx := fs.ctx
 	fs.mu.RUnlock()
-	if uc == nil || (mode != favoritesSidebarModeAdd && mode != favoritesSidebarModeEdit) {
+	if mode != favoritesSidebarModeAdd && mode != favoritesSidebarModeEdit {
+		mode = fs.openFormMode() // a tag prompt may be open over the form
+	}
+	if uc == nil || mode == favoritesSidebarModeNone {
 		return false
 	}
 	url, title, shortcutText := fs.formValues()
@@ -281,6 +319,14 @@ func (fs *FavoritesSidebar) setShortcutKey(key *int) bool {
 		fs.setNotice(err.Error())
 		return true
 	}
+	// Keep an open form in step, or Save would undo the change.
+	if fs.formShows(fav.ID) && fs.formShortcutEntry != nil {
+		text := ""
+		if key != nil {
+			text = strconv.Itoa(*key)
+		}
+		fs.formShortcutEntry.SetText(text)
+	}
 	fs.startLoad()
 	return true
 }
@@ -354,7 +400,7 @@ func (fs *FavoritesSidebar) selectedFavorite() *entity.Favorite {
 	}
 	idx := firstSelectableIndex(fs.displayRows)
 	if fs.listBox != nil {
-		if row := fs.listBox.GetSelectedRow(); row != nil {
+		if row := borrowedSelectedRow(fs.listBox); row != nil {
 			idx = listBoxRowIndex(row)
 		}
 	}

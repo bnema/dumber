@@ -27,9 +27,15 @@ func (fs *FavoritesSidebar) setupFormTagSearch() {
 	if fs == nil || fs.formTagSearch == nil {
 		return
 	}
-	changed := func(_ gtk.SearchEntry) { fs.renderFormTagMatches(fs.formTagSearch.GetText()) }
+	search := fs.formTagSearch
+	changed := func(_ gtk.SearchEntry) {
+		// search-changed is delayed: the form may be gone or redrawn by then.
+		if fs.formTagSearch == search {
+			fs.renderFormTagMatches(search.GetText())
+		}
+	}
 	fs.formCallbacks = append(fs.formCallbacks, changed)
-	fs.formTagSearch.ConnectSearchChanged(&changed)
+	search.ConnectSearchChanged(&changed)
 }
 
 func formTagCandidates(tags []*entity.Tag, selected map[entity.TagID]struct{}, query string) []*entity.Tag {
@@ -80,7 +86,7 @@ func (fs *FavoritesSidebar) renderFormTagMatches(query string) {
 		callback := func(_ gtk.Button) { fs.toggleFormTag(t.ID) }
 		callbacks = append(callbacks, callback)
 		button.ConnectClicked(&callback)
-		fs.formTagMatches.Append(&button.Widget)
+		appendOwned(fs.formTagMatches, &button.Widget)
 	}
 	fs.mu.Lock()
 	if !fs.destroyed {
@@ -112,6 +118,13 @@ func (fs *FavoritesSidebar) toggleFormTag(tagID entity.TagID) {
 		query = fs.formTagSearch.GetText()
 	}
 	fs.renderFormTagMatches(query)
+}
+
+func (fs *FavoritesSidebar) formHasTag(tagID entity.TagID) bool {
+	fs.mu.RLock()
+	defer fs.mu.RUnlock()
+	_, ok := fs.formTagIDs[tagID]
+	return ok
 }
 
 func (fs *FavoritesSidebar) formTagIDsSnapshot() []entity.TagID {

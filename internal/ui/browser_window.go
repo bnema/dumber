@@ -119,6 +119,9 @@ func (bw *browserWindow) clearShellState() {
 		bw.sessionManager.Destroy()
 		bw.sessionManager = nil
 	}
+	if bw.tabPicker != nil {
+		bw.tabPicker.Destroy()
+	}
 	bw.tabPicker = nil
 	bw.tabPickerWidget = nil
 	bw.tabPickerPaneID = ""
@@ -383,11 +386,20 @@ func (a *App) releaseTabWorkspace(ctx context.Context, tab *entity.Tab) {
 			a.contentCoord.ReleaseWebView(ctx, pane.ID)
 		}
 	}
-	delete(a.workspaceViews, tab.ID)
+	a.dropWorkspaceView(tab.ID)
 	delete(a.windowForTab, tab.ID)
 	if a.tabs != nil && a.tabs.Find(tab.ID) != nil {
 		a.tabs.Remove(tab.ID)
 	}
+}
+
+// dropWorkspaceView forgets a tab's workspace view. An omnibox still open in it
+// is closed first, which releases its rows.
+func (a *App) dropWorkspaceView(tabID entity.TabID) {
+	if wsView := a.workspaceViews[tabID]; wsView != nil {
+		wsView.HideOmnibox()
+	}
+	delete(a.workspaceViews, tabID)
 }
 
 func (a *App) removeBrowserWindow(id string) {
@@ -494,7 +506,7 @@ func (a *App) cleanupStaleTabMappingsForWindow(windowID string) {
 		if bw == nil || bw.id != windowID {
 			continue
 		}
-		delete(a.workspaceViews, tabID)
+		a.dropWorkspaceView(tabID)
 		delete(a.windowForTab, tabID)
 		if a.tabs != nil && a.tabs.Find(tabID) != nil {
 			a.tabs.Remove(tabID)

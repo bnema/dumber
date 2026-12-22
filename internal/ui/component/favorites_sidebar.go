@@ -149,7 +149,8 @@ func (fs *FavoritesSidebar) Hide() {
 	fs.mu.Unlock()
 }
 
-// Destroy cancels background work and marks the sidebar destroyed. Nil-safe.
+// Destroy cancels background work, releases rows and controls and marks the sidebar
+// destroyed. Must be called on the GTK main thread. Nil-safe.
 func (fs *FavoritesSidebar) Destroy() {
 	if fs == nil {
 		return
@@ -160,10 +161,18 @@ func (fs *FavoritesSidebar) Destroy() {
 		return
 	}
 	fs.destroyed = true
+	listBox := fs.listBox
 	fs.mu.Unlock()
 	if fs.cancel != nil {
 		fs.cancel()
 	}
+	// Outside the lock: signal callbacks may take it.
+	if listBox != nil {
+		listBox.RemoveAll()
+	}
+	fs.clearTagControls()
+	fs.clearTagPromptContent()
+	fs.clearForm()
 }
 
 func (fs *FavoritesSidebar) createWidgets() error {
@@ -329,6 +338,27 @@ func (fs *FavoritesSidebar) clearTextInputFocus(widget *gtk.Widget) {
 		fs.textInputWidget = nil
 	}
 	fs.mu.Unlock()
+}
+
+// forgetTextInput ends text-input mode for a removed widget, in case no
+// focus-leave did. Unlike clearTextInputFocus it also applies during Destroy.
+func (fs *FavoritesSidebar) forgetTextInput(widget *gtk.Widget) {
+	fs.mu.Lock()
+	if fs.textInputWidget == widget {
+		fs.textInputWidget = nil
+	}
+	fs.mu.Unlock()
+}
+
+// moveFocusToListFrom focuses the list if box holds the focus, and reports
+// whether it did. Call it before hiding box: GTK would otherwise leave the window
+// without focus, and the sidebar would stop receiving keys.
+func (fs *FavoritesSidebar) moveFocusToListFrom(box *gtk.Box) bool {
+	if fs.listBox == nil || box.GetStateFlags()&gtk.StateFlagFocusWithinValue == 0 {
+		return false
+	}
+	fs.listBox.GrabFocus()
+	return true
 }
 
 func (fs *FavoritesSidebar) focusSearch() {

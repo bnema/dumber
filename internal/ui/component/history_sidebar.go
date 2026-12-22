@@ -205,7 +205,8 @@ func NewHistorySidebar(ctx context.Context, cfg HistorySidebarConfig) *HistorySi
 	return hs
 }
 
-// Destroy cleans up the sidebar and releases resources.
+// Destroy cleans up the sidebar and releases resources. Must be called on the
+// GTK main thread.
 func (hs *HistorySidebar) Destroy() {
 	hs.mu.Lock()
 	if hs.destroyed {
@@ -219,10 +220,15 @@ func (hs *HistorySidebar) Destroy() {
 	tickerID := hs.relativeTimeTicker
 	hs.relativeTimeTicker = 0
 	hs.clearRelativeTimeBindingsLocked()
+	listBox := hs.listBox
 	hs.mu.Unlock()
 
 	if hs.cancel != nil {
 		hs.cancel()
+	}
+	// Outside the lock: signal callbacks may take it.
+	if listBox != nil {
+		listBox.RemoveAll()
 	}
 
 	if timerID != 0 {

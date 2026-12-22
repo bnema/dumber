@@ -1790,7 +1790,7 @@ func (a *App) applyMovePaneToTabUI(
 
 func (a *App) removeSourceTabUI(sourceTabID entity.TabID, sourceWindow *browserWindow) {
 	a.releaseFloatingSessionsForTab(context.Background(), sourceTabID)
-	delete(a.workspaceViews, sourceTabID)
+	a.dropWorkspaceView(sourceTabID)
 	if tabBar := a.tabBarForBrowserWindow(sourceWindow); tabBar != nil {
 		tabBar.RemoveTab(sourceTabID)
 	}
@@ -2764,7 +2764,7 @@ func (a *App) clearSessionRestoreUIState(ctx context.Context) {
 			tabBar.RemoveTab(tabID)
 		}
 		a.releaseFloatingSessionsForTab(ctx, tabID)
-		delete(a.workspaceViews, tabID)
+		a.dropWorkspaceView(tabID)
 		delete(a.windowForTab, tabID)
 	}
 	if a.mainWindow != nil {

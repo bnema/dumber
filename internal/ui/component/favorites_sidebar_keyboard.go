@@ -140,7 +140,7 @@ func (fs *FavoritesSidebar) handleReturnKey(state gdk.ModifierType) bool {
 	if fs.confirmDeleteActive() {
 		return fs.confirmDeleteFavorite()
 	}
-	formActive := fs.formModeActive()
+	formActive := fs.formModeActive() || fs.openFormMode() != favoritesSidebarModeNone
 	if state&gdk.ControlMaskValue != 0 && fs.submitForm() {
 		return true
 	}
@@ -173,7 +173,7 @@ func (fs *FavoritesSidebar) selectedEnterURL() string {
 		}
 		return fs.rowURLAt(0)
 	}
-	row := fs.listBox.GetSelectedRow()
+	row := borrowedSelectedRow(fs.listBox)
 	if row == nil || !row.GetSelectable() {
 		return ""
 	}
@@ -204,7 +204,7 @@ func (fs *FavoritesSidebar) selectAdjacentRow(delta int) {
 		return
 	}
 	current := -1
-	if row := fs.listBox.GetSelectedRow(); row != nil {
+	if row := borrowedSelectedRow(fs.listBox); row != nil {
 		current = listBoxRowIndex(row)
 	}
 	fs.mu.RLock()
@@ -246,7 +246,7 @@ func (fs *FavoritesSidebar) selectIndex(index int) {
 	if destroyed || listBox == nil {
 		return
 	}
-	if row := listBox.GetRowAtIndex(index); row != nil && row.GetSelectable() {
+	if row := borrowedRowAt(listBox, index); row != nil && row.GetSelectable() {
 		listBox.SelectRow(row)
 	}
 }
@@ -359,7 +359,7 @@ func (fs *FavoritesSidebar) selectedRowIsFirst() bool {
 	if fs.listBox == nil {
 		return true
 	}
-	row := fs.listBox.GetSelectedRow()
+	row := borrowedSelectedRow(fs.listBox)
 	if row == nil {
 		return true
 	}

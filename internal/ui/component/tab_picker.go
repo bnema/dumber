@@ -141,6 +141,17 @@ func (tp *TabPicker) Hide(ctx context.Context) {
 	}
 }
 
+// Destroy releases the rows when the window goes away without a Hide. It is
+// safe to call repeatedly and does not report a close.
+func (tp *TabPicker) Destroy() {
+	tp.mu.Lock()
+	tp.visible = false
+	tp.mu.Unlock()
+	if tp.listBox != nil {
+		tp.listBox.RemoveAll()
+	}
+}
+
 func (tp *TabPicker) Toggle(ctx context.Context, items []TabPickerItem) {
 	if tp.IsVisible() {
 		tp.Hide(ctx)
@@ -233,11 +244,10 @@ func (tp *TabPicker) createList() error {
 	tp.listBox.SetSelectionMode(gtk.SelectionSingleValue)
 
 	rowSelectedCb := func(_ gtk.ListBox, rowPtr uintptr) {
-		row := gtk.ListBoxRowNewFromInternalPtr(rowPtr)
-		if row == nil {
+		if rowPtr == 0 { // selection cleared
 			return
 		}
-		idx := listBoxRowIndex(row)
+		idx := listBoxRowIndex(gtk.ListBoxRowNewFromInternalPtr(rowPtr))
 		tp.mu.Lock()
 		tp.selectedIndex = idx
 		tp.mu.Unlock()
@@ -324,6 +334,7 @@ func (tp *TabPicker) populateList() {
 		const rowSpacing = 8
 		hbox := gtk.NewBox(gtk.OrientationHorizontalValue, rowSpacing)
 		if hbox == nil {
+			row.Unref()
 			continue
 		}
 		hbox.SetHexpand(true)
@@ -338,15 +349,15 @@ func (tp *TabPicker) populateList() {
 			label.AddCssClass("tab-picker-row-title")
 			label.SetHalign(gtk.AlignStartValue)
 			label.SetHexpand(true)
-			hbox.Append(&label.Widget)
+			appendOwned(hbox, &label.Widget)
 		}
 
-		row.SetChild(&hbox.Widget)
-		p.Append(&row.Widget)
+		setOwnedRowChild(row, &hbox.Widget)
+		appendOwnedRow(p, row)
 	}
 
 	// select first row
-	if row := p.GetRowAtIndex(0); row != nil {
+	if row := borrowedRowAt(p, 0); row != nil {
 		p.SelectRow(row)
 	}
 }
@@ -395,49 +406,37 @@ func (tp *TabPicker) handleKeyPress(keyval uint) bool {
 }
 
 func (tp *TabPicker) selectRelative(delta int) {
-	tp.mu.Lock()
-	defer tp.mu.Unlock()
-
+	tp.mu.RLock()
 	count := len(tp.items)
-	if count == 0 {
-		return
-	}
+	index := tp.selectedIndex + delta
+	tp.mu.RUnlock()
 
-	i := tp.selectedIndex + delta
-	if i < 0 {
-		i = count - 1
-	} else if i >= count {
-		i = 0
+	if index < 0 {
+		index = count - 1
+	} else if index >= count {
+		index = 0
 	}
-	tp.selectedIndex = i
-	if tp.listBox != nil {
-		if row := tp.listBox.GetRowAtIndex(i); row != nil {
-			tp.listBox.SelectRow(row)
-			row.GrabFocus()
-		}
-	}
+	tp.selectIndex(index)
 }
 
 func (tp *TabPicker) selectIndex(index int) {
 	tp.mu.Lock()
-	defer tp.mu.Unlock()
-
 	count := len(tp.items)
 	if count == 0 {
+		tp.mu.Unlock()
 		return
 	}
-	if index < 0 {
-		index = 0
-	}
-	if index >= count {
-		index = count - 1
-	}
+	index = min(max(index, 0), count-1)
 	tp.selectedIndex = index
-	if tp.listBox != nil {
-		if row := tp.listBox.GetRowAtIndex(index); row != nil {
-			tp.listBox.SelectRow(row)
-			row.GrabFocus()
-		}
+	tp.mu.Unlock()
+
+	// Not under tp.mu: SelectRow runs the row-selected handler, which takes it.
+	if tp.listBox == nil {
+		return
+	}
+	if row := borrowedRowAt(tp.listBox, index); row != nil {
+		tp.listBox.SelectRow(row)
+		row.GrabFocus()
 	}
 }
 
