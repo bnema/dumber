@@ -71,6 +71,39 @@ func TestListSessionsUseCase_Execute_ReturnsSessionsWithState(t *testing.T) {
 	assert.Equal(t, 2, sessionWithState.TabCount)
 }
 
+func TestListSessionsUseCase_Execute_CountsTabsAcrossV2Windows(t *testing.T) {
+	ctx := testContext()
+
+	sessionRepo := repomocks.NewMockSessionRepository(t)
+	stateRepo := repomocks.NewMockSessionStateRepository(t)
+
+	endedAt := time.Now().Add(-time.Hour)
+	session := &entity.Session{
+		ID:        "20251224_120000_v2",
+		Type:      entity.SessionTypeBrowser,
+		StartedAt: time.Now().Add(-2 * time.Hour),
+		EndedAt:   &endedAt,
+	}
+	state := &entity.SessionState{
+		Version:   entity.SessionStateVersion,
+		SessionID: session.ID,
+		Windows: []entity.WindowSnapshot{
+			{ID: "window-1", Tabs: []entity.TabSnapshot{{ID: "tab-1"}, {ID: "tab-2"}}},
+			{ID: "window-2", Tabs: []entity.TabSnapshot{{ID: "tab-3"}}},
+		},
+		SavedAt: time.Now().Add(-time.Hour),
+	}
+
+	sessionRepo.EXPECT().GetRecent(ctx, 50).Return([]*entity.Session{session}, nil)
+	stateRepo.EXPECT().GetAllSnapshots(ctx).Return([]*entity.SessionState{state}, nil)
+
+	uc := usecase.NewListSessionsUseCase(sessionRepo, stateRepo)
+	output, err := uc.Execute(ctx, "", 50)
+	require.NoError(t, err)
+	require.Len(t, output.Sessions, 1)
+	assert.Equal(t, 3, output.Sessions[0].TabCount)
+}
+
 func TestListSessionsUseCase_GetPurgeableSessions_ReturnsOnlyInactive(t *testing.T) {
 	ctx := testContext()
 

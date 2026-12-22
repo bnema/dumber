@@ -41,7 +41,7 @@ func (r *sessionStateRepo) SaveSnapshot(ctx context.Context, state *entity.Sessi
 
 	log.Debug().
 		Str("session_id", string(state.SessionID)).
-		Int("tab_count", len(state.Tabs)).
+		Int("tab_count", state.CountTabs()).
 		Int("pane_count", state.CountPanes()).
 		Msg("saving session state snapshot")
 
@@ -60,7 +60,7 @@ func (r *sessionStateRepo) SaveSnapshot(ctx context.Context, state *entity.Sessi
 		SessionID: string(state.SessionID),
 		StateJson: string(stateJSON),
 		Version:   int64(state.Version),
-		TabCount:  int64(len(state.Tabs)),
+		TabCount:  int64(state.CountTabs()),
 		PaneCount: int64(state.CountPanes()),
 		UpdatedAt: state.SavedAt,
 	}); err != nil {
