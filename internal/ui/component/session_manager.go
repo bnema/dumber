@@ -8,6 +8,7 @@ import (
 	"bnema.dev/dumber/internal/application/usecase"
 	"bnema.dev/dumber/internal/domain/entity"
 	"bnema.dev/dumber/internal/logging"
+	"bnema.dev/dumber/internal/ui/adapter"
 	"bnema.dev/dumber/internal/ui/layout"
 	"bnema.dev/puregotk/v4/gdk"
 	"bnema.dev/puregotk/v4/glib"
@@ -57,6 +58,7 @@ type SessionManager struct {
 	listSessionsUC  *usecase.ListSessionsUseCase
 	deleteSessionUC *usecase.DeleteSessionUseCase
 	currentSession  func() entity.SessionID
+	favicons        func() *adapter.FaviconAdapter
 
 	onClose func()
 	onOpen  func(sessionID entity.SessionID)
@@ -74,11 +76,13 @@ type SessionManagerConfig struct {
 	ListSessionsUC  *usecase.ListSessionsUseCase
 	DeleteSessionUC *usecase.DeleteSessionUseCase
 	CurrentSession  func() entity.SessionID // read at each use: it changes with the session
-	UIScale         float64
-	Style           string
-	OnClose         func()
-	OnOpen          func(sessionID entity.SessionID)
-	OnToast         func(ctx context.Context, message string, level ToastLevel)
+	// Favicons is read at each use: the first window exists before the adapter.
+	Favicons func() *adapter.FaviconAdapter
+	UIScale  float64
+	Style    string
+	OnClose  func()
+	OnOpen   func(sessionID entity.SessionID)
+	OnToast  func(ctx context.Context, message string, level ToastLevel)
 }
 
 func (sm *SessionManager) currentSessionID() entity.SessionID {
@@ -96,6 +100,7 @@ func NewSessionManager(ctx context.Context, cfg SessionManagerConfig) *SessionMa
 		listSessionsUC:  cfg.ListSessionsUC,
 		deleteSessionUC: cfg.DeleteSessionUC,
 		currentSession:  cfg.CurrentSession,
+		favicons:        cfg.Favicons,
 		onClose:         cfg.OnClose,
 		onOpen:          cfg.OnOpen,
 		onToast:         cfg.OnToast,
@@ -548,9 +553,8 @@ func (sm *SessionManager) createDividerRow(text string) *gtk.ListBoxRow {
 	return row
 }
 
-// createPageIcon is the single favicon construction point for summary/detail pages.
+// createPageIcon returns a generic page icon, replaced by the page's favicon once loaded.
 func (sm *SessionManager) createPageIcon(uri string) *gtk.Image {
-	_ = uri // Favicon loading is added by the subsequent favicon wiring task.
 	image := gtk.NewImage()
 	if image == nil {
 		return nil
@@ -559,6 +563,9 @@ func (sm *SessionManager) createPageIcon(uri string) *gtk.Image {
 	image.SetFromIconName(&iconName)
 	image.SetPixelSize(ScaleValue(sessionPageIconSize, sm.uiScale))
 	image.AddCssClass("session-favicon")
+	if sm.favicons != nil {
+		loadFaviconInto(sm.ctx, sm.favicons(), image, uri)
+	}
 	return image
 }
 

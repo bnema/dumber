@@ -14,6 +14,7 @@ import (
 	domainurl "bnema.dev/dumber/internal/domain/url"
 	"bnema.dev/dumber/internal/logging"
 	"bnema.dev/dumber/internal/shared/syncdispatch"
+	"bnema.dev/dumber/internal/ui/adapter"
 	"bnema.dev/dumber/internal/ui/component"
 	"bnema.dev/dumber/internal/ui/coordinator"
 	"bnema.dev/dumber/internal/ui/input"
@@ -260,6 +261,7 @@ func (bw *browserWindow) initSessionManager(ctx context.Context, a *App) {
 		ListSessionsUC:  listSessionsUC,
 		DeleteSessionUC: deleteSessionUC,
 		CurrentSession:  a.GetSessionID,
+		Favicons:        func() *adapter.FaviconAdapter { return a.faviconAdapter },
 		Style:           runtimeCfg.Omnibox.Style,
 		UIScale:         runtimeCfg.DefaultUIScale,
 		OnClose: func() {
