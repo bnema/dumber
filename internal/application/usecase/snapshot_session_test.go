@@ -255,13 +255,14 @@ func TestGetRelativeTime(t *testing.T) {
 	}{
 		{"just now", now.Add(-30 * time.Second), "just now"},
 		{"1 minute", now.Add(-1 * time.Minute), "1m ago"},
-		{"5 minutes", now.Add(-5 * time.Minute), "05m ago"},
+		{"5 minutes", now.Add(-5 * time.Minute), "5m ago"},
 		{"1 hour", now.Add(-1 * time.Hour), "1h ago"},
-		{"3 hours", now.Add(-3 * time.Hour), "03h ago"},
+		{"3 hours", now.Add(-3 * time.Hour), "3h ago"},
 		{"1 day", now.Add(-24 * time.Hour), "1d ago"},
-		{"2 days", now.Add(-48 * time.Hour), "02d ago"},
+		{"2 days", now.Add(-48 * time.Hour), "2d ago"},
 		{"1 week", now.Add(-7 * 24 * time.Hour), "1w ago"},
-		{"2 weeks", now.Add(-14 * 24 * time.Hour), "02w ago"},
+		{"2 weeks", now.Add(-14 * 24 * time.Hour), "2w ago"},
+		{"100 weeks", now.Add(-700 * 24 * time.Hour), "100w ago"},
 	}
 
 	for _, tt := range tests {

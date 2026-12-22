@@ -29,6 +29,16 @@ func viewModelTab(activePane string, panes ...*entity.PaneSnapshot) entity.TabSn
 	}}
 }
 
+func TestSessionGroupLabelWhenMidnightIsSkipped(t *testing.T) {
+	// Santiago jumps from 23:59 on 5 September to 01:00 on 6 September 2026.
+	loc, err := time.LoadLocation("America/Santiago")
+	require.NoError(t, err)
+	updated := time.Date(2026, time.September, 6, 12, 0, 0, 0, loc)
+	now := time.Date(2026, time.September, 7, 12, 0, 0, 0, loc)
+
+	assert.Equal(t, "Yesterday", sessionGroupLabel(updated, now))
+}
+
 func TestSessionGroupLabel(t *testing.T) {
 	paris, err := time.LoadLocation("Europe/Paris")
 	require.NoError(t, err)

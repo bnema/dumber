@@ -62,12 +62,7 @@ func sessionGroupLabel(updatedAt, now time.Time) string {
 	if updatedAt.IsZero() {
 		return "Older"
 	}
-	loc := now.Location()
-	updatedDay := dateOnly(updatedAt.In(loc))
-	nowDay := dateOnly(now.In(loc))
-	// Compare successive local midnights instead of elapsed 24-hour periods,
-	// which differ across daylight-saving transitions.
-	daysAgo := calendarDaysBetween(updatedDay, nowDay)
+	daysAgo := calendarDaysBetween(updatedAt.In(now.Location()), now)
 	switch daysAgo {
 	case 0:
 		return "Today"
@@ -81,11 +76,8 @@ func sessionGroupLabel(updatedAt, now time.Time) string {
 	}
 }
 
-func dateOnly(t time.Time) time.Time {
-	year, month, day := t.Date()
-	return time.Date(year, month, day, 0, 0, 0, 0, t.Location())
-}
-
+// calendarDaysBetween counts date changes between two times. It never builds a
+// local midnight, which does not exist on some daylight-saving transitions.
 func calendarDaysBetween(start, end time.Time) int {
 	startYear, startMonth, startDay := start.Date()
 	endYear, endMonth, endDay := end.Date()

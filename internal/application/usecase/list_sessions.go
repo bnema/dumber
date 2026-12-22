@@ -2,6 +2,7 @@ package usecase
 
 import (
 	"context"
+	"strconv"
 	"time"
 
 	"bnema.dev/dumber/internal/domain/entity"
@@ -204,7 +205,7 @@ func GetRelativeTime(t time.Time) string {
 }
 
 func formatDuration(n int, unit string) string {
-	return string(rune('0'+n/10)) + string(rune('0'+n%10)) + unit + " ago"
+	return strconv.Itoa(n) + unit + " ago"
 }
 
 // PurgeableSessionsOutput contains inactive sessions that can be purged.
