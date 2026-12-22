@@ -17,11 +17,11 @@ const (
 
 // sessionRowModel contains the presentation of one session summary row.
 type sessionRowModel struct {
-	Title    string
-	Subtitle string
-	Status   string
-	Current  bool
-	HasPane  bool
+	Title     string
+	Subtitle  string
+	Status    string
+	Current   bool
+	ActiveURI string
 }
 
 func newSessionRowModel(info entity.SessionInfo, relativeTime string) sessionRowModel {
@@ -29,7 +29,7 @@ func newSessionRowModel(info entity.SessionInfo, relativeTime string) sessionRow
 	if info.State != nil {
 		if pane := info.State.ActivePane(); pane != nil {
 			model.Title = pane.DisplayTitle()
-			model.HasPane = true
+			model.ActiveURI = pane.URI
 			model.Subtitle = sessionDomainsSubtitle(info.State.Domains())
 		}
 	}
@@ -130,7 +130,28 @@ type sessionDetailPage struct {
 	Title         string
 	Host          string
 	URI           string
-	HasPage       bool
+}
+
+// sessionLayoutGeometry is the allocation state used to detect a settled frame.
+type sessionLayoutGeometry struct {
+	rowHeight     int
+	naturalHeight int
+	upper         float64
+	pageSize      float64
+}
+
+// sessionLayoutSettled reports whether expansion layout has stopped changing.
+// The frame limit is a fallback for content that never reaches stable geometry.
+func sessionLayoutSettled(previous, current sessionLayoutGeometry, frame, maxFrames int) bool {
+	if frame >= maxFrames {
+		return true
+	}
+	if current.rowHeight <= 0 || current.upper <= 0 || current.pageSize <= 0 {
+		return false
+	}
+	// Allocated content must match its current natural measurement and remain
+	// unchanged beyond the initial baseline; collapsed allocations are not enough.
+	return current.rowHeight == current.naturalHeight && current == previous && frame > 2
 }
 
 func sessionContentHeight(naturalHeight, maxHeight int) int {
@@ -143,19 +164,22 @@ func sessionContentHeight(naturalHeight, maxHeight int) int {
 	return naturalHeight
 }
 
-// sessionExpandedScrollValue returns the smallest adjustment that reveals the row.
-// A row taller than the viewport is aligned to its top.
-func sessionExpandedScrollValue(current, pageSize, rowTop, rowHeight float64) float64 {
+// sessionExpandedScrollTarget returns the smallest adjustment that reveals the
+// row and reports whether the current upper bound can represent it without
+// clamping. A row taller than the viewport is aligned to its top.
+func sessionExpandedScrollTarget(current, pageSize, rowTop, rowHeight, upper float64) (float64, bool) {
 	if pageSize <= 0 || rowHeight <= 0 {
-		return current
+		return current, true
 	}
-	if rowHeight >= pageSize || rowTop < current {
-		return rowTop
+	value := current
+	switch {
+	case rowHeight >= pageSize || rowTop < current:
+		value = rowTop
+	case rowTop+rowHeight > current+pageSize:
+		value = rowTop + rowHeight - pageSize
 	}
-	if rowBottom := rowTop + rowHeight; rowBottom > current+pageSize {
-		return rowBottom - pageSize
-	}
-	return current
+	maxValue := upper - pageSize
+	return value, upper > 0 && value >= 0 && value <= maxValue
 }
 
 func newSessionDetailModel(state *entity.SessionState) sessionDetailModel {
@@ -172,10 +196,9 @@ func newSessionDetailModel(state *entity.SessionState) sessionDetailModel {
 		for tabIndex, tab := range window.Tabs {
 			for _, pane := range tab.Workspace.Root.Panes() {
 				page := sessionDetailPage{
-					Title:   pane.DisplayTitle(),
-					Host:    pane.DisplayHost(),
-					URI:     pane.URI,
-					HasPage: true,
+					Title: pane.DisplayTitle(),
+					Host:  pane.DisplayHost(),
+					URI:   pane.URI,
 				}
 				if multipleWindows && windowIndex != previousWindow {
 					page.WindowHeading = "Window " + strconv.Itoa(windowIndex+1)

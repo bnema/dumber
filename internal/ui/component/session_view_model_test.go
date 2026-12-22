@@ -108,15 +108,15 @@ func TestNewSessionRowModel(t *testing.T) {
 		wantTitle    string
 		wantSubtitle string
 		wantStatus   string
-		wantPane     bool
+		wantURI      string
 		wantCurrent  bool
 	}{
 		{name: "no state", info: entity.SessionInfo{}, wantTitle: "No saved pages"},
 		{name: "state without pane", info: entity.SessionInfo{State: &entity.SessionState{Version: 2}}, wantTitle: "No saved pages"},
-		{name: "page and domains", info: entity.SessionInfo{State: state}, wantTitle: "Active page", wantSubtitle: "active.example · two.example · three.example +1", wantPane: true},
-		{name: "current", info: entity.SessionInfo{State: state, IsCurrent: true}, wantTitle: "Active page", wantSubtitle: "active.example · two.example · three.example +1", wantStatus: "Current", wantPane: true, wantCurrent: true},
-		{name: "active non-current uses time", info: entity.SessionInfo{State: state, IsActive: true, UpdatedAt: time.Now()}, wantTitle: "Active page", wantSubtitle: "active.example · two.example · three.example +1", wantStatus: "43m ago", wantPane: true},
-		{name: "no http domains", info: entity.SessionInfo{State: &entity.SessionState{Version: 1, Tabs: []entity.TabSnapshot{viewModelTab("local", viewModelPane("local", "", "file:///tmp/page"))}}}, wantTitle: "file:///tmp/page", wantPane: true},
+		{name: "page and domains", info: entity.SessionInfo{State: state}, wantTitle: "Active page", wantSubtitle: "active.example · two.example · three.example +1", wantURI: "https://www.active.example:8443"},
+		{name: "current", info: entity.SessionInfo{State: state, IsCurrent: true}, wantTitle: "Active page", wantSubtitle: "active.example · two.example · three.example +1", wantStatus: "Current", wantURI: "https://www.active.example:8443", wantCurrent: true},
+		{name: "active non-current uses time", info: entity.SessionInfo{State: state, IsActive: true, UpdatedAt: time.Now()}, wantTitle: "Active page", wantSubtitle: "active.example · two.example · three.example +1", wantStatus: "43m ago", wantURI: "https://www.active.example:8443"},
+		{name: "no http domains", info: entity.SessionInfo{State: &entity.SessionState{Version: 1, Tabs: []entity.TabSnapshot{viewModelTab("local", viewModelPane("local", "", "file:///tmp/page"))}}}, wantTitle: "file:///tmp/page", wantURI: "file:///tmp/page"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -124,7 +124,7 @@ func TestNewSessionRowModel(t *testing.T) {
 			assert.Equal(t, tt.wantTitle, model.Title)
 			assert.Equal(t, tt.wantSubtitle, model.Subtitle)
 			assert.Equal(t, tt.wantStatus, model.Status)
-			assert.Equal(t, tt.wantPane, model.HasPane)
+			assert.Equal(t, tt.wantURI, model.ActiveURI)
 			assert.Equal(t, tt.wantCurrent, model.Current)
 		})
 	}
@@ -159,6 +159,32 @@ func TestBuildSessionListEntries(t *testing.T) {
 	assert.Equal(t, "Open", openOnly[0].Header)
 }
 
+func TestSessionLayoutSettled(t *testing.T) {
+	collapsed := sessionLayoutGeometry{rowHeight: 48, naturalHeight: 48, upper: 300, pageSize: 200}
+	expanded := sessionLayoutGeometry{rowHeight: 160, naturalHeight: 160, upper: 412, pageSize: 200}
+	for _, tt := range []struct {
+		name              string
+		previous, current sessionLayoutGeometry
+		frame             int
+		want              bool
+	}{
+		{name: "first frame has no baseline", current: collapsed, frame: 1, want: false},
+		{name: "first unchanged pair still needs confirmation", previous: collapsed, current: collapsed, frame: 2, want: false},
+		{name: "unchanged allocated natural height is settled", previous: collapsed, current: collapsed, frame: 3, want: true},
+		{name: "grown height needs another frame", previous: collapsed, current: expanded, frame: 2, want: false},
+		{name: "grown upper needs another frame", previous: expanded, current: sessionLayoutGeometry{rowHeight: 160, naturalHeight: 160, upper: 500, pageSize: 200}, frame: 2, want: false},
+		{name: "stale upper with unchanged row needs another frame", previous: sessionLayoutGeometry{rowHeight: 160, naturalHeight: 160, upper: 300, pageSize: 200}, current: expanded, frame: 2, want: false},
+		{name: "collapsed allocation does not match expanded natural height", previous: collapsed, current: sessionLayoutGeometry{rowHeight: 48, naturalHeight: 160, upper: 300, pageSize: 200}, frame: 3, want: false},
+		{name: "zero allocation is not settled", previous: collapsed, current: sessionLayoutGeometry{}, frame: 2, want: false},
+		{name: "frame limit reached", previous: collapsed, current: expanded, frame: sessionLayoutMaxFrameCount, want: true},
+		{name: "beyond frame limit cannot loop", previous: collapsed, current: expanded, frame: sessionLayoutMaxFrameCount + 1, want: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, sessionLayoutSettled(tt.previous, tt.current, tt.frame, sessionLayoutMaxFrameCount))
+		})
+	}
+}
+
 func TestSessionContentHeight(t *testing.T) {
 	for _, tt := range []struct {
 		name                   string
@@ -174,19 +200,23 @@ func TestSessionContentHeight(t *testing.T) {
 	}
 }
 
-func TestSessionExpandedScrollValue(t *testing.T) {
+func TestSessionExpandedScrollTargetRespectsCurrentUpper(t *testing.T) {
 	for _, tt := range []struct {
-		name                             string
-		current, page, top, height, want float64
+		name                              string
+		current, page, top, height, upper float64
+		wantValue                         float64
+		wantRepresentable                 bool
 	}{
-		{name: "already visible unchanged", current: 100, page: 200, top: 120, height: 50, want: 100},
-		{name: "below viewport scrolls minimally", current: 100, page: 200, top: 250, height: 100, want: 150},
-		{name: "above viewport aligns top", current: 100, page: 200, top: 50, height: 50, want: 50},
-		{name: "taller than viewport aligns top", current: 100, page: 200, top: 250, height: 300, want: 250},
-		{name: "invalid geometry unchanged", current: 100, page: 0, top: 250, height: 300, want: 100},
+		{name: "fits below expanded row", current: 100, page: 200, top: 250, height: 100, upper: 500, wantValue: 150, wantRepresentable: true},
+		{name: "stale upper cannot represent target", current: 100, page: 200, top: 250, height: 200, upper: 350, wantValue: 250, wantRepresentable: false},
+		{name: "grown upper represents target", current: 100, page: 200, top: 250, height: 200, upper: 500, wantValue: 250, wantRepresentable: true},
+		{name: "tall row aligns top", current: 100, page: 200, top: 250, height: 300, upper: 600, wantValue: 250, wantRepresentable: true},
+		{name: "already visible needs no movement", current: 100, page: 200, top: 120, height: 50, upper: 300, wantValue: 100, wantRepresentable: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			assert.InDelta(t, tt.want, sessionExpandedScrollValue(tt.current, tt.page, tt.top, tt.height), 0.000001)
+			value, representable := sessionExpandedScrollTarget(tt.current, tt.page, tt.top, tt.height, tt.upper)
+			assert.InDelta(t, tt.wantValue, value, 0.000001)
+			assert.Equal(t, tt.wantRepresentable, representable)
 		})
 	}
 }
@@ -209,8 +239,8 @@ func TestNewSessionDetailModel(t *testing.T) {
 			name:  "single window and tab has no headings or split nodes",
 			state: &entity.SessionState{Version: 1, Tabs: []entity.TabSnapshot{twoPages}},
 			want: []sessionDetailPage{
-				{Title: "two.example", Host: "two.example", URI: "https://two.example", HasPage: true},
-				{Title: "Third", URI: "about:blank", HasPage: true},
+				{Title: "two.example", Host: "two.example", URI: "https://two.example"},
+				{Title: "Third", URI: "about:blank"},
 			},
 		},
 		{
@@ -220,10 +250,10 @@ func TestNewSessionDetailModel(t *testing.T) {
 				{Tabs: []entity.TabSnapshot{onePage}},
 			}},
 			want: []sessionDetailPage{
-				{WindowHeading: "Window 1", TabHeading: "Tab 1", Title: "One", Host: "one.example", URI: "https://www.one.example:443/a", HasPage: true},
-				{TabHeading: "Tab 2", Title: "two.example", Host: "two.example", URI: "https://two.example", HasPage: true},
-				{Title: "Third", URI: "about:blank", HasPage: true},
-				{WindowHeading: "Window 2", Title: "One", Host: "one.example", URI: "https://www.one.example:443/a", HasPage: true},
+				{WindowHeading: "Window 1", TabHeading: "Tab 1", Title: "One", Host: "one.example", URI: "https://www.one.example:443/a"},
+				{TabHeading: "Tab 2", Title: "two.example", Host: "two.example", URI: "https://two.example"},
+				{Title: "Third", URI: "about:blank"},
+				{WindowHeading: "Window 2", Title: "One", Host: "one.example", URI: "https://www.one.example:443/a"},
 			},
 		},
 		{
@@ -232,8 +262,8 @@ func TestNewSessionDetailModel(t *testing.T) {
 				{Tabs: []entity.TabSnapshot{onePage}}, {Tabs: []entity.TabSnapshot{onePage}},
 			}},
 			want: []sessionDetailPage{
-				{WindowHeading: "Window 1", Title: "One", Host: "one.example", URI: "https://www.one.example:443/a", HasPage: true},
-				{WindowHeading: "Window 2", Title: "One", Host: "one.example", URI: "https://www.one.example:443/a", HasPage: true},
+				{WindowHeading: "Window 1", Title: "One", Host: "one.example", URI: "https://www.one.example:443/a"},
+				{WindowHeading: "Window 2", Title: "One", Host: "one.example", URI: "https://www.one.example:443/a"},
 			},
 		},
 	}

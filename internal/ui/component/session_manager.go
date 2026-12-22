@@ -17,9 +17,10 @@ import (
 )
 
 const (
-	sessionRowBoxSpacing = 8
-	sessionPageIconSize  = 16
-	sessionGenericIcon   = "web-browser-symbolic"
+	sessionRowBoxSpacing       = 8
+	sessionPageIconSize        = 16
+	sessionGenericIcon         = "web-browser-symbolic"
+	sessionLayoutMaxFrameCount = 6
 )
 
 // sessionRowRefs contains the widgets owned by one populated session row.
@@ -70,8 +71,13 @@ type SessionManager struct {
 	populatingList    bool
 
 	// GTK-main-thread only: one pending post-layout scroll callback.
-	scrollTickID       uint
-	scrollTickCallback *gtk.TickCallback
+	scrollTickID            uint
+	scrollTickCallback      *gtk.TickCallback
+	scrollFrameCount        int
+	scrollLastHeight        int
+	scrollLastNaturalHeight int
+	scrollLastUpper         float64
+	scrollLastPageSize      float64
 
 	listSessionsUC  *usecase.ListSessionsUseCase
 	deleteSessionUC *usecase.DeleteSessionUseCase
@@ -344,18 +350,24 @@ func (sm *SessionManager) initList() error {
 			return
 		}
 		listRowIdx := listBoxRowIndex(row)
+		selectionChanged := false
 		sm.mu.Lock()
-		defer sm.mu.Unlock()
 		if sm.populatingList {
+			sm.mu.Unlock()
 			return
 		}
 		if listRowIdx >= 0 && listRowIdx < len(sm.listRowToSession) {
 			if sessionIdx := sm.listRowToSession[listRowIdx]; sessionIdx >= 0 {
 				if sessionIdx != sm.selectedIndex {
+					selectionChanged = true
 					sm.selectedIndex = sessionIdx
 					sm.selectionRevision++
 				}
 			}
+		}
+		sm.mu.Unlock()
+		if selectionChanged {
+			sm.cancelScrollTick()
 		}
 	}
 	sm.retainedCallbacks = append(sm.retainedCallbacks, rowSelectedCb)
@@ -665,6 +677,7 @@ func (sm *SessionManager) createPageIcon(uri string) *gtk.Image {
 }
 
 func (sm *SessionManager) createSessionRow(info entity.SessionInfo) *sessionRowRefs {
+	model := newSessionRowPresentation(info)
 	row := gtk.NewListBoxRow()
 	if row == nil {
 		return nil
@@ -677,19 +690,10 @@ func (sm *SessionManager) createSessionRow(info entity.SessionInfo) *sessionRowR
 		return nil
 	}
 	summary.AddCssClass("session-manager-row")
-	if !info.IsCurrent && !info.IsActive {
-		summary.AddCssClass("session-exited")
-	}
 	details.AddCssClass("session-details")
 	details.SetVisible(false)
 
-	var uri string
-	if info.State != nil {
-		if pane := info.State.ActivePane(); pane != nil {
-			uri = pane.URI
-		}
-	}
-	if icon := sm.createPageIcon(uri); icon != nil {
+	if icon := sm.createPageIcon(model.ActiveURI); icon != nil {
 		icon.SetValign(gtk.AlignCenterValue)
 		summary.Append(&icon.Widget)
 	}
@@ -700,9 +704,9 @@ func (sm *SessionManager) createSessionRow(info entity.SessionInfo) *sessionRowR
 	}
 	infoBox.SetHexpand(true)
 	infoBox.SetValign(gtk.AlignCenterValue)
-	sm.appendSessionSummaryText(infoBox, info)
+	appendSessionSummaryText(infoBox, model)
 	summary.Append(&infoBox.Widget)
-	sm.appendSessionStatus(summary, info)
+	appendSessionStatus(summary, model)
 	container.Append(&summary.Widget)
 	container.Append(&details.Widget)
 	row.SetChild(&container.Widget)
@@ -717,8 +721,7 @@ func newSessionRowPresentation(info entity.SessionInfo) sessionRowModel {
 	return newSessionRowModel(info, relativeTime)
 }
 
-func (sm *SessionManager) appendSessionSummaryText(box *gtk.Box, info entity.SessionInfo) {
-	model := newSessionRowPresentation(info)
+func appendSessionSummaryText(box *gtk.Box, model sessionRowModel) {
 	if label := newSessionEllipsizedLabel(model.Title, "session-title"); label != nil {
 		box.Append(&label.Widget)
 	}
@@ -729,8 +732,7 @@ func (sm *SessionManager) appendSessionSummaryText(box *gtk.Box, info entity.Ses
 	}
 }
 
-func (sm *SessionManager) appendSessionStatus(summary *gtk.Box, info entity.SessionInfo) {
-	model := newSessionRowPresentation(info)
+func appendSessionStatus(summary *gtk.Box, model sessionRowModel) {
 	if model.Status == "" {
 		return
 	}
@@ -800,6 +802,7 @@ func (sm *SessionManager) buildSessionDetails(details *gtk.Box, state *entity.Se
 }
 
 func (sm *SessionManager) selectPrevious() {
+	sm.cancelScrollTick()
 	sm.mu.Lock()
 	maxIndex := len(sm.sessions) - 1
 	if maxIndex < 0 {
@@ -817,6 +820,7 @@ func (sm *SessionManager) selectPrevious() {
 }
 
 func (sm *SessionManager) selectNext() {
+	sm.cancelScrollTick()
 	sm.mu.Lock()
 	maxIndex := len(sm.sessions) - 1
 	if maxIndex < 0 {
@@ -911,24 +915,23 @@ func (sm *SessionManager) keepRowVisibleAfterLayout(sessionID entity.SessionID, 
 		return
 	}
 	sm.cancelScrollTick()
+	sm.scrollFrameCount = 0
+	sm.scrollLastHeight = 0
+	sm.scrollLastNaturalHeight = 0
+	sm.scrollLastUpper = 0
+	sm.scrollLastPageSize = 0
 	callback := new(gtk.TickCallback)
 	*callback = func(_, _, _ uintptr) bool {
-		if sm.scrollTickCallback == callback {
-			sm.scrollTickCallback = nil
-			sm.scrollTickID = 0
+		keepRunning := sm.correctExpandedRowAfterLayout(sessionID, row)
+		if !keepRunning {
+			if sm.scrollTickCallback == callback {
+				sm.scrollTickCallback = nil
+				sm.scrollTickID = 0
+			}
+			// GTK removes a false-returning tick itself; release its purego slot.
+			_ = glib.UnrefCallback(callback)
 		}
-		// GTK removes a false-returning tick itself; release its purego slot.
-		defer func() { _ = glib.UnrefCallback(callback) }()
-		sm.mu.RLock()
-		stillExpanded := sm.visible && sm.expandedSession == sessionID
-		currentRefs := sm.sessionRows[sessionID]
-		sm.mu.RUnlock()
-		if !stillExpanded || currentRefs == nil || currentRefs.row != row {
-			return false
-		}
-		sm.resizeForContent()
-		sm.adjustScrollForExpandedRow(row)
-		return false
+		return keepRunning
 	}
 	tickID := sm.listBox.AddTickCallback(callback, 0, nil)
 	if tickID == 0 {
@@ -939,11 +942,56 @@ func (sm *SessionManager) keepRowVisibleAfterLayout(sessionID entity.SessionID, 
 	sm.scrollTickCallback = callback
 }
 
+func (sm *SessionManager) correctExpandedRowAfterLayout(sessionID entity.SessionID, row *gtk.ListBoxRow) bool {
+	sm.mu.RLock()
+	stillExpanded := sm.visible && !sm.destroyed && sm.expandedSession == sessionID
+	currentRefs := sm.sessionRows[sessionID]
+	sm.mu.RUnlock()
+	if !stillExpanded || currentRefs == nil || currentRefs.row != row || sm.scrolledWindow == nil {
+		return false
+	}
+	// Compare the row's allocation with its current natural content size, then
+	// apply the content-driven viewport size before sampling the adjustment.
+	naturalHeight := MeasureWidgetHeight(&row.Widget, sm.listBox.GetAllocatedWidth())
+	sm.resizeForContent()
+	adjustment := sm.scrolledWindow.GetVadjustment()
+	if adjustment == nil {
+		return false
+	}
+	current := sessionLayoutGeometry{
+		rowHeight:     row.GetAllocatedHeight(),
+		naturalHeight: naturalHeight,
+		upper:         adjustment.GetUpper(),
+		pageSize:      adjustment.GetPageSize(),
+	}
+	previous := sessionLayoutGeometry{
+		rowHeight:     sm.scrollLastHeight,
+		naturalHeight: sm.scrollLastNaturalHeight,
+		upper:         sm.scrollLastUpper,
+		pageSize:      sm.scrollLastPageSize,
+	}
+	sm.scrollFrameCount++
+	frameLimitReached := sm.scrollFrameCount >= sessionLayoutMaxFrameCount
+	settled := sessionLayoutSettled(previous, current, sm.scrollFrameCount, sessionLayoutMaxFrameCount)
+	sm.scrollLastHeight = current.rowHeight
+	sm.scrollLastNaturalHeight = current.naturalHeight
+	sm.scrollLastUpper = current.upper
+	sm.scrollLastPageSize = current.pageSize
+	if !settled && !frameLimitReached {
+		return true
+	}
+	canApply := sm.adjustScrollForExpandedRow(row)
+	// A stale upper must not silently clamp the desired position. Keep waiting
+	// for allocation unless the bounded frame limit requires us to stop.
+	return !canApply && !frameLimitReached
+}
+
 func (sm *SessionManager) cancelScrollTick() {
 	callback := sm.scrollTickCallback
 	tickID := sm.scrollTickID
 	sm.scrollTickCallback = nil
 	sm.scrollTickID = 0
+	sm.scrollFrameCount = 0
 	if callback == nil {
 		return
 	}
@@ -953,27 +1001,30 @@ func (sm *SessionManager) cancelScrollTick() {
 	_ = glib.UnrefCallback(callback)
 }
 
-func (sm *SessionManager) adjustScrollForExpandedRow(row *gtk.ListBoxRow) {
+func (sm *SessionManager) adjustScrollForExpandedRow(row *gtk.ListBoxRow) bool {
 	if row == nil || sm.scrolledWindow == nil || sm.listBox == nil {
-		return
+		return true
 	}
 	adjustment := sm.scrolledWindow.GetVadjustment()
 	if adjustment == nil {
-		return
+		return false
 	}
 	rowHeight := row.GetAllocatedHeight()
 	pageSize := adjustment.GetPageSize()
 	if rowHeight <= 0 || pageSize <= 0 {
-		return
+		return false
 	}
 	var destX, rowTop float64
 	if !row.TranslateCoordinates(&sm.listBox.Widget, 0, 0, &destX, &rowTop) {
-		return
+		return false
 	}
-	value := sessionExpandedScrollValue(adjustment.GetValue(), pageSize, rowTop, float64(rowHeight))
-	if value != adjustment.GetValue() {
+	value, representable := sessionExpandedScrollTarget(
+		adjustment.GetValue(), pageSize, rowTop, float64(rowHeight), adjustment.GetUpper(),
+	)
+	if representable && value != adjustment.GetValue() {
 		adjustment.SetValue(value)
 	}
+	return representable
 }
 
 func (sm *SessionManager) openSelected() {
