@@ -193,6 +193,10 @@ func (fs *FavoritesSidebar) toggleFavoriteTag(favoriteID entity.FavoriteID, tagI
 		fs.setNotice(err.Error())
 		return
 	}
+	// Keep an open form in step, or Save would undo the change.
+	if fs.formShows(favoriteID) && fs.formHasTag(tagID) == has {
+		fs.toggleFormTag(tagID)
+	}
 	fs.hideTagPrompt()
 	fs.startLoad()
 }

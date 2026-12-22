@@ -140,7 +140,7 @@ func (fs *FavoritesSidebar) handleReturnKey(state gdk.ModifierType) bool {
 	if fs.confirmDeleteActive() {
 		return fs.confirmDeleteFavorite()
 	}
-	formActive := fs.formModeActive()
+	formActive := fs.formModeActive() || fs.openFormMode() != favoritesSidebarModeNone
 	if state&gdk.ControlMaskValue != 0 && fs.submitForm() {
 		return true
 	}

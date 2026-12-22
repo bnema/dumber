@@ -6,6 +6,7 @@ import (
 	"sync"
 	"testing"
 
+	"bnema.dev/puregotk/v4/gdk"
 	"bnema.dev/puregotk/v4/glib"
 	"bnema.dev/puregotk/v4/gobject"
 	"bnema.dev/puregotk/v4/gtk"
@@ -312,6 +313,36 @@ func TestGTKFavoritesSidebarFormSurvivesTagPrompt(t *testing.T) {
 		fs.showCreateTagPrompt()
 		fs.hideTagPrompt()
 		assert.Equal(t, favoritesSidebarModeAdd, fs.mode)
+	})
+}
+
+func TestGTKFavoritesSidebarFormFollowsDirectChanges(t *testing.T) {
+	runWindowTest(t, func(h *controlsReleaseHarness) {
+		fs := h.fs
+		fs.beginEditForm()
+		h.runIdle()
+
+		fs.toggleFavoriteTag(1, 2)
+		assert.ElementsMatch(t, []entity.TagID{1, 2}, fs.formTagIDsSnapshot(), "a tag added with + is kept by Save")
+		fs.toggleFavoriteTag(1, 1)
+		assert.ElementsMatch(t, []entity.TagID{2}, fs.formTagIDsSnapshot(), "a removed tag stays removed")
+		fs.toggleFavoriteTag(99, 1)
+		assert.ElementsMatch(t, []entity.TagID{2}, fs.formTagIDsSnapshot(), "other favorites do not change the form")
+
+		key := 4
+		fs.enterShortcutMode()
+		assert.True(t, fs.setShortcutKey(&key))
+		assert.Equal(t, "4", fs.formShortcutEntry.GetText())
+		fs.setShortcutKey(nil)
+		assert.Empty(t, fs.formShortcutEntry.GetText())
+		fs.setShortcutKey(&key)
+
+		fs.showCreateTagPrompt()
+		assert.False(t, fs.handleReturnKey(0), "Enter goes to the focused button, not to the selected favorite")
+		assert.True(t, fs.handleReturnKey(gdk.ControlMaskValue), "Ctrl+Enter saves")
+		if assert.Len(t, h.uc.updateInputs, 1) && assert.NotNil(t, h.uc.updateInputs[0].ShortcutKey) {
+			assert.Equal(t, 4, *h.uc.updateInputs[0].ShortcutKey)
+		}
 	})
 }
 

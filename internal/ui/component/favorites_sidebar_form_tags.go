@@ -120,6 +120,13 @@ func (fs *FavoritesSidebar) toggleFormTag(tagID entity.TagID) {
 	fs.renderFormTagMatches(query)
 }
 
+func (fs *FavoritesSidebar) formHasTag(tagID entity.TagID) bool {
+	fs.mu.RLock()
+	defer fs.mu.RUnlock()
+	_, ok := fs.formTagIDs[tagID]
+	return ok
+}
+
 func (fs *FavoritesSidebar) formTagIDsSnapshot() []entity.TagID {
 	if fs == nil {
 		return nil

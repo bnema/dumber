@@ -176,6 +176,16 @@ func (fs *FavoritesSidebar) openFormMode() favoritesSidebarMode {
 	return favoritesSidebarModeAdd
 }
 
+// formShows reports whether the displayed form edits favoriteID.
+func (fs *FavoritesSidebar) formShows(favoriteID entity.FavoriteID) bool {
+	if fs.openFormMode() != favoritesSidebarModeEdit {
+		return false
+	}
+	fs.mu.RLock()
+	defer fs.mu.RUnlock()
+	return fs.editingID == favoriteID
+}
+
 // clearForm releases the form controls and forgets the pointers to them. Must be
 // called without fs.mu: removing a focused entry can run focus handlers.
 func (fs *FavoritesSidebar) clearForm() {
@@ -308,6 +318,14 @@ func (fs *FavoritesSidebar) setShortcutKey(key *int) bool {
 	if err := uc.SetShortcut(ctx, fav.ID, key); err != nil {
 		fs.setNotice(err.Error())
 		return true
+	}
+	// Keep an open form in step, or Save would undo the change.
+	if fs.formShows(fav.ID) && fs.formShortcutEntry != nil {
+		text := ""
+		if key != nil {
+			text = strconv.Itoa(*key)
+		}
+		fs.formShortcutEntry.SetText(text)
 	}
 	fs.startLoad()
 	return true
