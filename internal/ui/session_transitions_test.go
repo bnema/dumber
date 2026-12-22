@@ -96,14 +96,17 @@ func (f *sessionTransitionFixture) closeLastTab(t *testing.T) {
 	require.NoError(t, f.app.tabCoord.Close(context.Background(), coordinator.TabTarget{Tabs: f.window.tabs}))
 }
 
+// lastWindowCloses lists the ways to close the only window of the fixture.
+var lastWindowCloses = map[string]func(*testing.T, *sessionTransitionFixture){
+	"window close": func(_ *testing.T, f *sessionTransitionFixture) { f.app.removeBrowserWindow("w1") },
+	"last tab":     func(t *testing.T, f *sessionTransitionFixture) { f.closeLastTab(t) },
+	"window.close": func(_ *testing.T, f *sessionTransitionFixture) {
+		f.app.closeAdoptedPopupTab(context.Background(), f.window, "tab")
+	},
+}
+
 func TestSessionTransitions_LastWindowCloseSeesItsTabs(t *testing.T) {
-	for name, closeWindow := range map[string]func(*testing.T, *sessionTransitionFixture){
-		"window close": func(_ *testing.T, f *sessionTransitionFixture) { f.app.removeBrowserWindow("w1") },
-		"last tab":     func(t *testing.T, f *sessionTransitionFixture) { f.closeLastTab(t) },
-		"window.close": func(_ *testing.T, f *sessionTransitionFixture) {
-			f.app.closeAdoptedPopupTab(context.Background(), f.window, "tab")
-		},
-	} {
+	for name, closeWindow := range lastWindowCloses {
 		t.Run(name, func(t *testing.T) {
 			f := newSessionTransitionFixture(t, time.Minute)
 			f.expectClose()
@@ -121,6 +124,32 @@ func TestSessionTransitions_LastWindowCloseSeesItsTabs(t *testing.T) {
 			require.Equal(t, 1, *f.quits)
 		})
 	}
+}
+
+// Quitting stops every later save, so it must not be reported while the process may go on.
+func TestSessionTransitions_NoCaptureWithoutResidencyWhileRunning(t *testing.T) {
+	t.Run("another window is open", func(t *testing.T) {
+		f := newSessionTransitionFixture(t, 0)
+		f.app.registerBrowserWindow(&browserWindow{id: "w2", tabs: entity.NewTabList()})
+		f.closeLastTab(t)
+		f.sessions.AssertNotCalled(t, "Quitting", mock.Anything)
+	})
+	t.Run("the window was never registered", func(t *testing.T) {
+		f := newSessionTransitionFixture(t, 0)
+		delete(f.app.browserWindows, "w1")
+		f.app.cleanupCreatedBrowserWindows([]*browserWindow{{id: "restored", tabs: entity.NewTabList()}})
+		f.sessions.AssertNotCalled(t, "Quitting", mock.Anything)
+	})
+	t.Run("the window could not be created", func(t *testing.T) {
+		f := newSessionTransitionFixture(t, 0)
+		delete(f.app.browserWindows, "w1")
+		f.app.browserWindowFactory = func(context.Context, string) (*browserWindow, error) {
+			return nil, errors.New("no display")
+		}
+		_, err := f.app.createBrowserWindow(context.Background(), "")
+		require.Error(t, err)
+		f.sessions.AssertNotCalled(t, "Quitting", mock.Anything)
+	})
 }
 
 func TestSessionTransitions_OtherWindowKeepsSession(t *testing.T) {
@@ -213,31 +242,26 @@ func TestOnShutdown_SealsSessionBeforeStoppingSnapshots(t *testing.T) {
 	app.onShutdown(context.Background())
 }
 
-// With timeout 0 no window transition is reported (the mock has no expectations) and
-// the process quits with its last window. The final save then runs after the window
-// is gone, so a last-tab close leaves no tab for it.
+// With timeout 0 the process quits with its last window: no session transition is
+// reported, and the session is captured for the quit while its tabs still exist.
 func TestSessionTransitions_DisabledResidencyKeepsExitPath(t *testing.T) {
-	for name, closeWindow := range map[string]func(*testing.T, *sessionTransitionFixture){
-		"window close": func(_ *testing.T, f *sessionTransitionFixture) { f.app.removeBrowserWindow("w1") },
-		"last tab":     func(t *testing.T, f *sessionTransitionFixture) { f.closeLastTab(t) },
-	} {
+	for name, closeWindow := range lastWindowCloses {
 		t.Run(name, func(t *testing.T) {
 			f := newSessionTransitionFixture(t, 0)
 			f.app.bindSessionSnapshots()
+			f.sessions.EXPECT().Quitting(mock.Anything).Run(func(context.Context) {
+				f.tabsAtClose = append(f.tabsAtClose, f.snapshotTabs())
+			})
 			closeWindow(t, f)
+			require.NotEmpty(t, f.tabsAtClose)
+			require.Equal(t, 1, f.tabsAtClose[0], "only the first capture is kept")
 			require.Equal(t, 1, *f.quits)
 			require.Empty(t, f.posted)
 			require.Empty(t, f.sched.scheduled)
 			require.Zero(t, f.snapshotTabs())
-			if name == "last tab" {
+			if name != "window close" {
 				f.saves.AssertCalled(t, "MarkDirty")
 			}
-
-			f.app.browserWindowFactory = func(context.Context, string) (*browserWindow, error) {
-				return nil, errors.New("no display")
-			}
-			_, err := f.app.createBrowserWindow(context.Background(), "")
-			require.Error(t, err)
 		})
 	}
 }
