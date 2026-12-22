@@ -30,6 +30,7 @@ func (fs *FavoritesSidebar) showCreateTagPrompt() {
 
 	save := gtk.NewButtonWithLabel("Create")
 	if save == nil {
+		entry.Unref()
 		fs.hideTagPrompt()
 		return
 	}
@@ -41,8 +42,8 @@ func (fs *FavoritesSidebar) showCreateTagPrompt() {
 	fs.tagNameEntry = entry
 	fs.tagPromptSaveBtn = save
 	fs.storeTagPromptCallbacks(callbacks)
-	fs.tagPromptBox.Append(&entry.Widget)
-	fs.tagPromptBox.Append(&save.Widget)
+	appendOwned(fs.tagPromptBox, &entry.Widget)
+	appendOwned(fs.tagPromptBox, &save.Widget)
 	fs.tagPromptBox.SetVisible(true)
 	fs.mu.Lock()
 	if !fs.destroyed {
@@ -111,10 +112,8 @@ func (fs *FavoritesSidebar) showTagBindingPicker() bool {
 		cb := func(_ gtk.Button) { fs.toggleFavoriteTag(fav.ID, t.ID) }
 		callbacks = append(callbacks, cb)
 		button.ConnectClicked(&cb)
-		fs.tagPromptBox.Append(&button.Widget)
+		appendOwned(fs.tagPromptBox, &button.Widget)
 	}
-	fs.tagNameEntry = nil
-	fs.tagPromptSaveBtn = nil
 	fs.storeTagPromptCallbacks(callbacks)
 	fs.tagPromptBox.SetVisible(true)
 	fs.mu.Lock()
@@ -131,8 +130,6 @@ func (fs *FavoritesSidebar) hideTagPrompt() {
 	}
 	fs.clearTagPromptContent()
 	fs.tagPromptBox.SetVisible(false)
-	fs.tagNameEntry = nil
-	fs.tagPromptSaveBtn = nil
 	fs.mu.Lock()
 	if !fs.destroyed && (fs.mode == favoritesSidebarModeCreateTag || fs.mode == favoritesSidebarModeBindTag) {
 		fs.mode = favoritesSidebarModeNone
@@ -144,10 +141,15 @@ func (fs *FavoritesSidebar) clearTagPromptContent() {
 	if fs == nil || fs.tagPromptBox == nil {
 		return
 	}
-	clearBoxChildren(fs.tagPromptBox)
+	entry := fs.tagNameEntry
+	fs.tagNameEntry, fs.tagPromptSaveBtn = nil, nil
 	fs.mu.Lock()
 	fs.tagPromptCallbacks = nil
 	fs.mu.Unlock()
+	clearBoxChildren(fs.tagPromptBox)
+	if entry != nil {
+		fs.forgetTextInput(&entry.Widget)
+	}
 }
 
 func (fs *FavoritesSidebar) storeTagPromptCallbacks(callbacks []any) {

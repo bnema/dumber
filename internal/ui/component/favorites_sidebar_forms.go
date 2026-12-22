@@ -74,9 +74,7 @@ func (fs *FavoritesSidebar) renderForm(fav *entity.Favorite) {
 	if fs == nil || fs.formBox == nil {
 		return
 	}
-	clearBoxChildren(fs.formBox)
-	fs.formCallbacks = nil
-	fs.formTagMatchCallbacks = nil
+	fs.clearForm()
 	fs.formURLEntry = gtk.NewSearchEntry()
 	fs.formTitleEntry = gtk.NewSearchEntry()
 	fs.formTagSearch = gtk.NewSearchEntry()
@@ -101,11 +99,11 @@ func (fs *FavoritesSidebar) renderForm(fav *entity.Favorite) {
 		placeholder := item.label
 		item.entry.SetPlaceholderText(&placeholder)
 		fs.trackTextInputFocus(&item.entry.Widget, &fs.formCallbacks)
-		fs.formBox.Append(&item.entry.Widget)
+		appendOwned(fs.formBox, &item.entry.Widget)
 	}
 	if fs.formTagMatches != nil {
 		fs.formTagMatches.AddCssClass("favorites-sidebar-form-tag-matches")
-		fs.formBox.Append(&fs.formTagMatches.Widget)
+		appendOwned(fs.formBox, &fs.formTagMatches.Widget)
 	}
 	fs.setupFormTagSearch()
 	fs.formSaveButton = gtk.NewButtonWithLabel("Save")
@@ -115,7 +113,7 @@ func (fs *FavoritesSidebar) renderForm(fav *entity.Favorite) {
 		}
 		fs.formCallbacks = append(fs.formCallbacks, cb)
 		fs.formSaveButton.ConnectClicked(&cb)
-		fs.formBox.Append(&fs.formSaveButton.Widget)
+		appendOwned(fs.formBox, &fs.formSaveButton.Widget)
 	}
 	if fav != nil {
 		fs.formURL = fav.URL
@@ -165,6 +163,21 @@ func (fs *FavoritesSidebar) focusForm() {
 	}))
 }
 
+// clearForm releases the form controls and forgets the pointers to them. Must be
+// called without fs.mu: removing a focused entry can run focus handlers.
+func (fs *FavoritesSidebar) clearForm() {
+	entries := []*gtk.SearchEntry{fs.formURLEntry, fs.formTitleEntry, fs.formTagSearch, fs.formShortcutEntry}
+	fs.formURLEntry, fs.formTitleEntry, fs.formTagSearch, fs.formShortcutEntry = nil, nil, nil, nil
+	fs.formTagMatches, fs.formSaveButton = nil, nil
+	fs.formCallbacks, fs.formTagMatchCallbacks = nil, nil
+	clearBoxChildren(fs.formBox)
+	for _, entry := range entries {
+		if entry != nil {
+			fs.forgetTextInput(&entry.Widget)
+		}
+	}
+}
+
 func (fs *FavoritesSidebar) cancelManagement() bool {
 	fs.mu.Lock()
 	if fs.destroyed {
@@ -182,10 +195,8 @@ func (fs *FavoritesSidebar) cancelManagement() bool {
 	fs.mu.Unlock()
 	if fs.formBox != nil {
 		fs.formBox.SetVisible(false)
-		clearBoxChildren(fs.formBox)
-		fs.formCallbacks = nil
-		fs.formTagMatchCallbacks = nil
 	}
+	fs.clearForm()
 	if fs.tagPromptBox != nil {
 		fs.hideTagPrompt()
 	}

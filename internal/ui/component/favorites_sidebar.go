@@ -149,7 +149,7 @@ func (fs *FavoritesSidebar) Hide() {
 	fs.mu.Unlock()
 }
 
-// Destroy cancels background work, releases the rows and marks the sidebar
+// Destroy cancels background work, releases rows and controls and marks the sidebar
 // destroyed. Must be called on the GTK main thread. Nil-safe.
 func (fs *FavoritesSidebar) Destroy() {
 	if fs == nil {
@@ -170,6 +170,9 @@ func (fs *FavoritesSidebar) Destroy() {
 	if listBox != nil {
 		listBox.RemoveAll()
 	}
+	fs.clearTagControls()
+	fs.clearTagPromptContent()
+	fs.clearForm()
 }
 
 func (fs *FavoritesSidebar) createWidgets() error {
@@ -332,6 +335,16 @@ func (fs *FavoritesSidebar) clearTextInputFocus(widget *gtk.Widget) {
 	}
 	fs.mu.Lock()
 	if !fs.destroyed && fs.textInputWidget == widget {
+		fs.textInputWidget = nil
+	}
+	fs.mu.Unlock()
+}
+
+// forgetTextInput ends text-input mode for a removed widget, in case no
+// focus-leave did. Unlike clearTextInputFocus it also applies during Destroy.
+func (fs *FavoritesSidebar) forgetTextInput(widget *gtk.Widget) {
+	fs.mu.Lock()
+	if fs.textInputWidget == widget {
 		fs.textInputWidget = nil
 	}
 	fs.mu.Unlock()

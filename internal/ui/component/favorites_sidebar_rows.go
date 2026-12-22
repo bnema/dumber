@@ -76,7 +76,7 @@ func (fs *FavoritesSidebar) renderTags() {
 	if !ok {
 		return
 	}
-	clearBoxChildren(tagBox)
+	fs.clearTagControls()
 	callbacks := make([]any, 0, len(tags)+2)
 	controls := make([]*gtk.Button, 0, len(tags)+2)
 
@@ -131,7 +131,7 @@ func (fs *FavoritesSidebar) appendTagFilter(
 	callback := func(_ gtk.Button) { action() }
 	*callbacks = append(*callbacks, callback)
 	button.ConnectClicked(&callback)
-	box.Append(&button.Widget)
+	appendOwned(box, &button.Widget)
 	*controls = append(*controls, button)
 }
 
@@ -149,6 +149,15 @@ func (fs *FavoritesSidebar) clearTagFilters() {
 	fs.mu.Unlock()
 	fs.renderTags()
 	fs.rebuildList()
+}
+
+// clearTagControls forgets the tag buttons, then releases them.
+func (fs *FavoritesSidebar) clearTagControls() {
+	fs.mu.Lock()
+	fs.tagCallbacks = nil
+	fs.tagControls = nil
+	fs.mu.Unlock()
+	clearBoxChildren(fs.tagBox)
 }
 
 func (fs *FavoritesSidebar) storeTagControls(callbacks []any, controls []*gtk.Button) {
