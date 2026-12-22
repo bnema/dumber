@@ -265,14 +265,9 @@ func (bw *browserWindow) initSessionManager(ctx context.Context, a *App) {
 		DeleteSessionUC: deleteSessionUC,
 		CurrentSession:  a.GetSessionID,
 		Favicons:        func() *adapter.FaviconAdapter { return a.faviconAdapter },
-		WindowHeight: func() int {
-			if bw.mainWindow == nil || bw.mainWindow.ContentOverlay() == nil {
-				return 0
-			}
-			return bw.mainWindow.ContentOverlay().GetAllocatedHeight()
-		},
-		Style:   runtimeCfg.Omnibox.Style,
-		UIScale: runtimeCfg.DefaultUIScale,
+		HostOverlay:     bw.mainWindow.ContentOverlay(),
+		Style:           runtimeCfg.Omnibox.Style,
+		UIScale:         runtimeCfg.DefaultUIScale,
 		OnClose: func() {
 			log.Debug().Msg("session manager closed")
 		},

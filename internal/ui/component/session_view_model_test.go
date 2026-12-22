@@ -39,6 +39,12 @@ func TestSessionGroupLabelWhenMidnightIsSkipped(t *testing.T) {
 	assert.Equal(t, "Yesterday", sessionGroupLabel(updated, now))
 }
 
+func TestSessionModalWidth(t *testing.T) {
+	assert.Equal(t, 532, sessionModalWidth(532, 0, 8), "unallocated window keeps the width")
+	assert.Equal(t, 532, sessionModalWidth(532, 1000, 8), "wide window keeps the width")
+	assert.Equal(t, 484, sessionModalWidth(532, 500, 8), "narrow window keeps both gaps")
+}
+
 func TestSessionMaxListHeight(t *testing.T) {
 	assert.Equal(t, 330, sessionMaxListHeight(330, 0, 200, 50), "unknown window height keeps the budget")
 	assert.Equal(t, 330, sessionMaxListHeight(330, 1000, 200, 50), "tall window keeps the budget")

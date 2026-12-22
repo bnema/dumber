@@ -164,6 +164,14 @@ func sessionContentHeight(naturalHeight, maxHeight int) int {
 	return naturalHeight
 }
 
+// sessionModalWidth narrows the modal so it fits in the window.
+func sessionModalWidth(width, windowWidth, sideGap int) int {
+	if windowWidth <= 2*sideGap {
+		return width
+	}
+	return min(width, windowWidth-2*sideGap)
+}
+
 // sessionMaxListHeight caps the list so the whole modal fits in the window.
 func sessionMaxListHeight(budget, windowHeight, chrome, minHeight int) int {
 	if windowHeight <= 0 {

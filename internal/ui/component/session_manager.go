@@ -12,6 +12,7 @@ import (
 	"bnema.dev/dumber/internal/ui/layout"
 	"bnema.dev/puregotk/v4/gdk"
 	"bnema.dev/puregotk/v4/glib"
+	"bnema.dev/puregotk/v4/gobject"
 	"bnema.dev/puregotk/v4/gtk"
 	"bnema.dev/puregotk/v4/pango"
 )
@@ -20,6 +21,7 @@ const (
 	sessionRowBoxSpacing       = 8
 	sessionPageIconSize        = 16
 	sessionBottomGap           = 24 // space kept below the modal in short windows
+	sessionSideGap             = 8  // space kept on each side in narrow windows
 	sessionGenericIcon         = "web-browser-symbolic"
 	sessionLayoutMaxFrameCount = 6
 )
@@ -84,7 +86,13 @@ type SessionManager struct {
 	deleteSessionUC *usecase.DeleteSessionUseCase
 	currentSession  func() entity.SessionID
 	favicons        func() *adapter.FaviconAdapter
-	windowHeight    func() int
+
+	// Hosting overlay, used to keep the modal inside the window.
+	hostOverlay       *gtk.Overlay
+	positionHandlerID uint
+	fittedWidth       int // overlay size used by the last resizeForContent
+	fittedHeight      int
+	refitPending      bool
 
 	onClose func()
 	onOpen  func(sessionID entity.SessionID)
@@ -104,13 +112,13 @@ type SessionManagerConfig struct {
 	CurrentSession  func() entity.SessionID // read at each use: it changes with the session
 	// Favicons is read at each use: the first window exists before the adapter.
 	Favicons func() *adapter.FaviconAdapter
-	// WindowHeight returns the height the modal must fit in; 0 means unknown.
-	WindowHeight func() int
-	UIScale      float64
-	Style        string
-	OnClose      func()
-	OnOpen       func(sessionID entity.SessionID)
-	OnToast      func(ctx context.Context, message string, level ToastLevel)
+	// HostOverlay is the overlay showing the modal; its height caps the list.
+	HostOverlay *gtk.Overlay
+	UIScale     float64
+	Style       string
+	OnClose     func()
+	OnOpen      func(sessionID entity.SessionID)
+	OnToast     func(ctx context.Context, message string, level ToastLevel)
 }
 
 func (sm *SessionManager) currentSessionID() entity.SessionID {
@@ -129,7 +137,7 @@ func NewSessionManager(ctx context.Context, cfg SessionManagerConfig) *SessionMa
 		deleteSessionUC: cfg.DeleteSessionUC,
 		currentSession:  cfg.CurrentSession,
 		favicons:        cfg.Favicons,
-		windowHeight:    cfg.WindowHeight,
+		hostOverlay:     cfg.HostOverlay,
 		onClose:         cfg.OnClose,
 		onOpen:          cfg.OnOpen,
 		onToast:         cfg.OnToast,
@@ -143,6 +151,7 @@ func NewSessionManager(ctx context.Context, cfg SessionManagerConfig) *SessionMa
 		return nil
 	}
 	sm.attachKeyController()
+	sm.followHostSize()
 	log.Debug().Msg("session manager created")
 	return sm
 }
@@ -263,7 +272,11 @@ func (sm *SessionManager) SetUIScale(scale float64) {
 }
 
 func (sm *SessionManager) requestedDimensions() (width, marginTop int) {
-	return CalculateModalDimensionsWithScale(sm.parentOverlay, SessionManagerSizeDefaults, sm.uiScale)
+	width, marginTop = CalculateModalDimensionsWithScale(sm.parentOverlay, SessionManagerSizeDefaults, sm.uiScale)
+	if sm.hostOverlay != nil {
+		width = sessionModalWidth(width, sm.hostOverlay.GetAllocatedWidth(), ScaleValue(sessionSideGap, sm.uiScale))
+	}
+	return width, marginTop
 }
 
 func (sm *SessionManager) resizeAndCenter() {
@@ -653,6 +666,33 @@ func (sm *SessionManager) selectBySessionIndex(sessionIdx int) {
 	row.GrabFocus()
 }
 
+// followHostSize refits the open modal when the window size changes. The
+// overlay asks for child positions during allocation, where sizes must not
+// change, so the refit runs from an idle callback.
+func (sm *SessionManager) followHostSize() {
+	if sm.hostOverlay == nil || sm.outerBox == nil {
+		return
+	}
+	cb := func(_ gtk.Overlay, widgetPtr uintptr, _ *uintptr) bool {
+		if sm.outerBox == nil || widgetPtr != sm.outerBox.GoPointer() || sm.refitPending ||
+			(sm.hostOverlay.GetAllocatedWidth() == sm.fittedWidth && sm.hostOverlay.GetAllocatedHeight() == sm.fittedHeight) {
+			return false
+		}
+		sm.refitPending = true
+		idle := glib.SourceFunc(func(uintptr) bool {
+			sm.refitPending = false
+			if sm.IsVisible() {
+				sm.resizeAndCenter()
+				sm.resizeForContent()
+			}
+			return false
+		})
+		glib.IdleAdd(&idle, 0)
+		return false // keep GTK's default position
+	}
+	sm.positionHandlerID = sm.hostOverlay.ConnectGetChildPosition(&cb)
+}
+
 // resizeForContent fits the real list content, capped to the scaled row budget.
 func (sm *SessionManager) resizeForContent() {
 	if sm.outerBox == nil || sm.scrolledWindow == nil || sm.listBox == nil {
@@ -662,10 +702,12 @@ func (sm *SessionManager) resizeForContent() {
 	contentHeight := MeasureWidgetHeight(&sm.listBox.Widget, width)
 	maxHeight := SessionManagerListDefaults.MaxVisibleRows*ScaleValue(DefaultRowHeights.Standard, sm.uiScale) +
 		ScaleValue(DefaultRowHeights.Divider, sm.uiScale)
-	if sm.windowHeight != nil {
+	if sm.hostOverlay != nil {
+		sm.fittedWidth = sm.hostOverlay.GetAllocatedWidth()
+		sm.fittedHeight = sm.hostOverlay.GetAllocatedHeight()
 		chrome := marginTop + MeasureWidgetHeight(&sm.headerBox.Widget, width) +
 			MeasureWidgetHeight(&sm.footerBox.Widget, width) + ScaleValue(sessionBottomGap, sm.uiScale)
-		maxHeight = sessionMaxListHeight(maxHeight, sm.windowHeight(), chrome, ScaleValue(DefaultRowHeights.Standard, sm.uiScale))
+		maxHeight = sessionMaxListHeight(maxHeight, sm.fittedHeight, chrome, ScaleValue(DefaultRowHeights.Standard, sm.uiScale))
 	}
 	contentHeight = sessionContentHeight(contentHeight, maxHeight)
 	SetScrolledWindowHeight(sm.scrolledWindow, contentHeight)
@@ -1169,7 +1211,13 @@ func (sm *SessionManager) Destroy() {
 	listBox := sm.listBox
 	outerBox := sm.outerBox
 	sm.outerBox = nil
+	hostOverlay := sm.hostOverlay
+	sm.hostOverlay = nil
 	sm.mu.Unlock()
+	if hostOverlay != nil && sm.positionHandlerID != 0 {
+		gobject.SignalHandlerDisconnect(gobject.ObjectNewFromInternalPtr(hostOverlay.GoPointer()), sm.positionHandlerID)
+		sm.positionHandlerID = 0
+	}
 	if callback != nil {
 		if tickID != 0 && listBox != nil {
 			listBox.RemoveTickCallback(tickID)
