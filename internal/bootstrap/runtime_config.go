@@ -93,6 +93,7 @@ func RuntimeConfigSnapshotFromConfig(cfg *config.Config) entity.RuntimeConfigSna
 			Appearance:          cfg.Appearance,
 			Workspace:           cloneWorkspaceConfig(cfg.Workspace),
 			Session:             cloneSessionConfig(cfg.Session),
+			TabSleep:            cloneTabSleepConfig(cfg.TabSleep),
 			Clipboard:           entity.RuntimeClipboardConfig{AutoCopyOnSelection: cfg.Clipboard.AutoCopyOnSelection},
 			SearchShortcuts:     runtimeSearchShortcutsFromConfig(cfg.SearchShortcuts),
 			DefaultSearchEngine: cfg.DefaultSearchEngine,
@@ -127,6 +128,7 @@ func cloneRuntimeConfigSnapshot(snapshot entity.RuntimeConfigSnapshot) entity.Ru
 	snapshot.UI.SearchShortcuts = cloneRuntimeSearchShortcuts(snapshot.UI.SearchShortcuts)
 	snapshot.UI.Workspace = cloneWorkspaceConfig(snapshot.UI.Workspace)
 	snapshot.UI.Session = cloneSessionConfig(snapshot.UI.Session)
+	snapshot.UI.TabSleep = cloneTabSleepConfig(snapshot.UI.TabSleep)
 	return snapshot
 }
 
@@ -152,6 +154,11 @@ func cloneWorkspaceConfig(in entity.WorkspaceConfig) entity.WorkspaceConfig {
 
 func cloneSessionConfig(in entity.SessionConfig) entity.SessionConfig {
 	in.SessionMode.Actions = cloneActionBindings(in.SessionMode.Actions)
+	return in
+}
+
+func cloneTabSleepConfig(in entity.TabSleepConfig) entity.TabSleepConfig {
+	in.NeverSleep = cloneStringSlice(in.NeverSleep)
 	return in
 }
 

@@ -153,6 +153,14 @@ type SessionConfig struct {
 	SessionMode SessionModeConfig `mapstructure:"session_mode" yaml:"session_mode" toml:"session_mode" json:"session_mode"`
 }
 
+// TabSleepConfig holds tab sleeping settings for the CEF engine.
+type TabSleepConfig struct {
+	Enabled      bool     `mapstructure:"enabled" yaml:"enabled" toml:"enabled" json:"enabled"`
+	DelayMinutes int      `mapstructure:"delay_minutes" yaml:"delay_minutes" toml:"delay_minutes" json:"delay_minutes"`
+	KeepRecent   int      `mapstructure:"keep_recent" yaml:"keep_recent" toml:"keep_recent" json:"keep_recent"`
+	NeverSleep   []string `mapstructure:"never_sleep" yaml:"never_sleep" toml:"never_sleep" json:"never_sleep"`
+}
+
 // GlobalShortcutsConfig holds workspace-level global shortcut bindings.
 type GlobalShortcutsConfig struct {
 	Actions map[string]ActionBinding `mapstructure:"actions" yaml:"actions" toml:"actions" json:"actions"`

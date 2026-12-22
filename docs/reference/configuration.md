@@ -158,6 +158,10 @@
 | `session.session_mode.activation_shortcut` | string | `ctrl+o` | |
 | `session.session_mode.timeout_ms` | int | `3000` | |
 | `session.session_mode.actions.<action>` | []string | see defaults | session mode key mappings |
+| `tab_sleep.enabled` | bool | `false` | Enable tab sleeping; CEF only |
+| `tab_sleep.delay_minutes` | int | `30` | 1..1440; minutes of inactivity before a tab sleeps |
+| `tab_sleep.keep_recent` | int | `3` | 0..100; most recently used tabs that stay awake |
+| `tab_sleep.never_sleep` | []string | `[]` | Bare host names whose tabs never sleep; each host also covers its subdomains |
 | `media.hardware_decoding` | string | `auto` | `auto`, `force`, `disable` |
 | `media.prefer_av1` | bool | `false` | |
 | `media.show_diagnostics` | bool | `false` | |
@@ -190,6 +194,8 @@ Touchpad vertical scroll speed is controlled by `engine.cef.input.scroll_precise
 `engine.cef.input.touchpad_navigation_min_delta` is measured in raw GTK touchpad surface units. The default `320.0` matches WebKit-style commit distance to reduce accidental back/forward navigation and can be overridden in `config.toml`.
 
 CEF is the default engine. WebKitGTK is a fallback selected with `engine.type = "webkit"`; `engine.webkit.*` keys are WebKit-specific.
+
+Tab sleeping applies to the CEF engine only and is off by default. When enabled, a sleeping tab reloads when shown. `keep_recent` protects the most recently used tabs, while `never_sleep` lists bare host names whose tabs stay awake; an entry also covers that host's subdomains.
 
 Legacy key migration:
 

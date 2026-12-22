@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"unicode"
 
 	"bnema.dev/dumber/internal/domain/keychord"
 	domainurl "bnema.dev/dumber/internal/domain/url"
@@ -43,6 +44,7 @@ func validateConfig(config *Config) error {
 	validationErrors = append(validationErrors, validatePrivacy(config)...)
 	validationErrors = append(validationErrors, validateColorScheme(config)...)
 	validationErrors = append(validationErrors, validateSession(config)...)
+	validationErrors = append(validationErrors, validateTabSleep(config)...)
 	validationErrors = append(validationErrors, validatePerformanceProfile(config)...)
 	validationErrors = append(validationErrors, validateCEF(config)...)
 
@@ -814,6 +816,25 @@ func validateSession(config *Config) []string {
 	}
 	if config.Session.SnapshotIntervalMs < 0 {
 		validationErrors = append(validationErrors, "session.snapshot_interval_ms must be non-negative")
+	}
+	return validationErrors
+}
+
+func validateTabSleep(config *Config) []string {
+	var validationErrors []string
+	if config.TabSleep.DelayMinutes < 1 || config.TabSleep.DelayMinutes > 1440 {
+		validationErrors = append(validationErrors, "tab_sleep.delay_minutes must be between 1 and 1440")
+	}
+	if config.TabSleep.KeepRecent < 0 || config.TabSleep.KeepRecent > 100 {
+		validationErrors = append(validationErrors, "tab_sleep.keep_recent must be between 0 and 100")
+	}
+	for _, host := range config.TabSleep.NeverSleep {
+		if host == "" || strings.ContainsFunc(host, unicode.IsSpace) || strings.ContainsAny(host, `:/\\?*`) {
+			validationErrors = append(validationErrors, fmt.Sprintf(
+				"tab_sleep.never_sleep entries must be bare host names without a scheme, path, port, whitespace, or wildcard (got: %q)",
+				host,
+			))
+		}
 	}
 	return validationErrors
 }

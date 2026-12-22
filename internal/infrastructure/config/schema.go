@@ -44,6 +44,9 @@ type SessionModeConfig = entity.SessionModeConfig
 // SessionConfig holds session persistence settings.
 type SessionConfig = entity.SessionConfig
 
+// TabSleepConfig holds tab sleeping settings for the CEF engine.
+type TabSleepConfig = entity.TabSleepConfig
+
 // GlobalShortcutsConfig defines global shortcuts (always active, not modal).
 type GlobalShortcutsConfig = entity.GlobalShortcutsConfig
 
@@ -139,6 +142,8 @@ type Config struct {
 	Workspace WorkspaceConfig `mapstructure:"workspace" yaml:"workspace" toml:"workspace"`
 	// Session controls session persistence and restoration.
 	Session SessionConfig `mapstructure:"session" yaml:"session" toml:"session"`
+	// TabSleep controls tab sleeping for the CEF engine.
+	TabSleep TabSleepConfig `mapstructure:"tab_sleep" yaml:"tab_sleep" toml:"tab_sleep"`
 	// ContentFiltering controls ad blocking and content filtering
 	ContentFiltering ContentFilteringConfig `mapstructure:"content_filtering" yaml:"content_filtering" toml:"content_filtering"`
 	// Clipboard controls clipboard-related behavior

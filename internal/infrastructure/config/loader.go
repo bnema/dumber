@@ -721,6 +721,7 @@ func (m *Manager) setDefaults() {
 	m.setOmniboxDefaults(defaults)
 	m.setMediaDefaults(defaults)
 	m.setSessionDefaults(defaults)
+	m.setTabSleepDefaults(defaults)
 	m.setUpdateDefaults(defaults)
 	m.setDownloadsDefaults(defaults)
 }
@@ -876,6 +877,13 @@ func (m *Manager) setSessionDefaults(defaults *Config) {
 	m.viper.SetDefault("session.session_mode.activation_shortcut", defaults.Session.SessionMode.ActivationShortcut)
 	m.viper.SetDefault("session.session_mode.timeout_ms", defaults.Session.SessionMode.TimeoutMilliseconds)
 	m.viper.SetDefault("session.session_mode.actions", defaults.Session.SessionMode.Actions)
+}
+
+func (m *Manager) setTabSleepDefaults(defaults *Config) {
+	m.viper.SetDefault("tab_sleep.enabled", defaults.TabSleep.Enabled)
+	m.viper.SetDefault("tab_sleep.delay_minutes", defaults.TabSleep.DelayMinutes)
+	m.viper.SetDefault("tab_sleep.keep_recent", defaults.TabSleep.KeepRecent)
+	m.viper.SetDefault("tab_sleep.never_sleep", defaults.TabSleep.NeverSleep)
 }
 
 func (m *Manager) setUpdateDefaults(defaults *Config) {

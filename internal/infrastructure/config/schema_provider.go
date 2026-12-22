@@ -13,6 +13,7 @@ const (
 	SectionHistory          = "History"
 	SectionWorkspace        = "Workspace"
 	SectionSession          = "Session"
+	SectionTabSleep         = "Tab Sleep"
 	SectionOmnibox          = "Omnibox"
 	SectionClipboard        = "Clipboard"
 	SectionContentFiltering = "Content Filtering"
@@ -63,6 +64,9 @@ func (p *SchemaProvider) GetSchema() []entity.ConfigKeyInfo {
 
 	// Session section
 	keys = append(keys, p.getSessionKeys(defaults)...)
+
+	// Tab Sleep section
+	keys = append(keys, p.getTabSleepKeys(defaults)...)
 
 	// Omnibox section
 	keys = append(keys, p.getOmniboxKeys(defaults)...)
@@ -850,6 +854,41 @@ func (*SchemaProvider) getSessionKeys(defaults *Config) []entity.ConfigKeyInfo {
 			Default:     "(see defaults)",
 			Description: "Key bindings for session mode actions",
 			Section:     SectionSession,
+		},
+	}
+}
+
+func (*SchemaProvider) getTabSleepKeys(defaults *Config) []entity.ConfigKeyInfo {
+	return []entity.ConfigKeyInfo{
+		{
+			Key:         "tab_sleep.enabled",
+			Type:        "bool",
+			Default:     fmt.Sprintf("%t", defaults.TabSleep.Enabled),
+			Description: "Enable tab sleeping for the CEF engine",
+			Section:     SectionTabSleep,
+		},
+		{
+			Key:         "tab_sleep.delay_minutes",
+			Type:        "int",
+			Default:     fmt.Sprintf("%d", defaults.TabSleep.DelayMinutes),
+			Description: "Minutes before an inactive tab sleeps",
+			Range:       "1-1440",
+			Section:     SectionTabSleep,
+		},
+		{
+			Key:         "tab_sleep.keep_recent",
+			Type:        "int",
+			Default:     fmt.Sprintf("%d", defaults.TabSleep.KeepRecent),
+			Description: "Number of most recently used tabs that stay awake",
+			Range:       "0-100",
+			Section:     SectionTabSleep,
+		},
+		{
+			Key:         "tab_sleep.never_sleep",
+			Type:        "[]string",
+			Default:     "[]",
+			Description: "Host names whose tabs never sleep; each host also covers its subdomains",
+			Section:     SectionTabSleep,
 		},
 	}
 }

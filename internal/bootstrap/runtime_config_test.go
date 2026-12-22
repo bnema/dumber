@@ -276,6 +276,7 @@ func runtimeConfigWithNestedMutableFields() *config.Config {
 	cfg.Session.SessionMode.Actions = map[string]entity.ActionBinding{
 		"session-manager": {Keys: []string{"s"}, Desc: "Session manager"},
 	}
+	cfg.TabSleep.NeverSleep = []string{"example.com"}
 	return cfg
 }
 
@@ -302,6 +303,8 @@ func mutateNestedRuntimeConfigSnapshot(snapshot entity.RuntimeConfigSnapshot) {
 
 	mutateActionBinding(snapshot.UI.Session.SessionMode.Actions, "session-manager", "mutated-session")
 	snapshot.UI.Session.SessionMode.Actions["added-session"] = entity.ActionBinding{Keys: []string{"added"}}
+
+	snapshot.UI.TabSleep.NeverSleep[0] = "mutated.example"
 }
 
 func mutateActionBinding(actions map[string]entity.ActionBinding, action, key string) {
@@ -338,6 +341,10 @@ func assertNestedRuntimeConfigSnapshotUnchanged(t *testing.T, snapshot entity.Ru
 
 	assertActionBinding(t, snapshot.UI.Session.SessionMode.Actions, "session-manager", "s")
 	assertMapEntryAbsent(t, snapshot.UI.Session.SessionMode.Actions, "added-session")
+
+	if got := snapshot.UI.TabSleep.NeverSleep[0]; got != "example.com" {
+		t.Fatalf("tab sleep never_sleep host=%q, want %q", got, "example.com")
+	}
 }
 
 func assertActionBinding(t *testing.T, actions map[string]entity.ActionBinding, action, wantKey string) {
@@ -388,6 +395,10 @@ func assertNestedSourceConfigUnchanged(t *testing.T, cfg *config.Config) {
 
 	assertActionBinding(t, cfg.Session.SessionMode.Actions, "session-manager", "s")
 	assertMapEntryAbsent(t, cfg.Session.SessionMode.Actions, "added-session")
+
+	if got := cfg.TabSleep.NeverSleep[0]; got != "example.com" {
+		t.Fatalf("source tab sleep never_sleep host=%q, want %q", got, "example.com")
+	}
 }
 
 func TestRuntimeConfigSnapshotFromConfigMapsUIRuntimeFields(t *testing.T) {
@@ -401,6 +412,10 @@ func TestRuntimeConfigSnapshotFromConfigMapsUIRuntimeFields(t *testing.T) {
 	}
 	cfg.Workspace.NewPaneURL = "about:blank"
 	cfg.Session.SnapshotIntervalMs = 7000
+	cfg.TabSleep.Enabled = true
+	cfg.TabSleep.DelayMinutes = 45
+	cfg.TabSleep.KeepRecent = 5
+	cfg.TabSleep.NeverSleep = []string{"example.com"}
 	cfg.Clipboard.AutoCopyOnSelection = true
 	cfg.Omnibox.AutoOpenOnNewPane = true
 	cfg.Update.NotifyOnNewSettings = true
@@ -416,6 +431,10 @@ func TestRuntimeConfigSnapshotFromConfigMapsUIRuntimeFields(t *testing.T) {
 		got.UI.DefaultSearchEngine != "https://search.example/?q=%s" ||
 		got.UI.Workspace.NewPaneURL != "about:blank" ||
 		got.UI.Session.SnapshotIntervalMs != 7000 ||
+		!got.UI.TabSleep.Enabled ||
+		got.UI.TabSleep.DelayMinutes != 45 ||
+		got.UI.TabSleep.KeepRecent != 5 ||
+		!reflect.DeepEqual(got.UI.TabSleep.NeverSleep, []string{"example.com"}) ||
 		!got.UI.Clipboard.AutoCopyOnSelection ||
 		!got.UI.Omnibox.AutoOpenOnNewPane ||
 		!got.UI.Update.NotifyOnNewSettings {
