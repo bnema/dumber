@@ -244,11 +244,10 @@ func (tp *TabPicker) createList() error {
 	tp.listBox.SetSelectionMode(gtk.SelectionSingleValue)
 
 	rowSelectedCb := func(_ gtk.ListBox, rowPtr uintptr) {
-		row := gtk.ListBoxRowNewFromInternalPtr(rowPtr)
-		if row == nil {
+		if rowPtr == 0 { // selection cleared
 			return
 		}
-		idx := listBoxRowIndex(row)
+		idx := listBoxRowIndex(gtk.ListBoxRowNewFromInternalPtr(rowPtr))
 		tp.mu.Lock()
 		tp.selectedIndex = idx
 		tp.mu.Unlock()
@@ -407,49 +406,37 @@ func (tp *TabPicker) handleKeyPress(keyval uint) bool {
 }
 
 func (tp *TabPicker) selectRelative(delta int) {
-	tp.mu.Lock()
-	defer tp.mu.Unlock()
-
+	tp.mu.RLock()
 	count := len(tp.items)
-	if count == 0 {
-		return
-	}
+	index := tp.selectedIndex + delta
+	tp.mu.RUnlock()
 
-	i := tp.selectedIndex + delta
-	if i < 0 {
-		i = count - 1
-	} else if i >= count {
-		i = 0
+	if index < 0 {
+		index = count - 1
+	} else if index >= count {
+		index = 0
 	}
-	tp.selectedIndex = i
-	if tp.listBox != nil {
-		if row := borrowedRowAt(tp.listBox, i); row != nil {
-			tp.listBox.SelectRow(row)
-			row.GrabFocus()
-		}
-	}
+	tp.selectIndex(index)
 }
 
 func (tp *TabPicker) selectIndex(index int) {
 	tp.mu.Lock()
-	defer tp.mu.Unlock()
-
 	count := len(tp.items)
 	if count == 0 {
+		tp.mu.Unlock()
 		return
 	}
-	if index < 0 {
-		index = 0
-	}
-	if index >= count {
-		index = count - 1
-	}
+	index = min(max(index, 0), count-1)
 	tp.selectedIndex = index
-	if tp.listBox != nil {
-		if row := borrowedRowAt(tp.listBox, index); row != nil {
-			tp.listBox.SelectRow(row)
-			row.GrabFocus()
-		}
+	tp.mu.Unlock()
+
+	// Not under tp.mu: SelectRow runs the row-selected handler, which takes it.
+	if tp.listBox == nil {
+		return
+	}
+	if row := borrowedRowAt(tp.listBox, index); row != nil {
+		tp.listBox.SelectRow(row)
+		row.GrabFocus()
 	}
 }
 
