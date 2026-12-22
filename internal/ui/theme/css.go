@@ -1307,6 +1307,11 @@ func generateSessionManagerCSS(p Palette) string {
 	background-color: alpha(var(--accent), 0.12);
 }
 
+/* Symbolic fallback icons follow this color; real favicons ignore it. */
+.session-favicon {
+	color: var(--muted);
+}
+
 /* Visited sites under the title */
 .session-subtitle {
 	font-size: 0.75em;
