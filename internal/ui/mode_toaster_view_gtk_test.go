@@ -26,15 +26,15 @@ func TestGTKModeToasterViewReleasesWidgets(t *testing.T) {
 		require.NotNil(t, window)
 		overlay := gtk.NewOverlay()
 		window.SetChild(&overlay.Widget)
-		overlayFinalized := gtktest.WatchFinalized(t, &overlay.Widget)
+		overlayFinalized := gtktest.WatchFinalized(&overlay.Widget)
 		view = newGTKModeToasterView(overlay, window, modeToasterEvents{})
 		require.NotNil(t, view)
 
 		groups := []legendGroup{{Name: "SCROLL", Rows: []legendRow{{Action: "down", Keys: []string{"j"}, Desc: "Down"}}}}
 		view.setLegend(groups)
-		row := gtktest.WatchFinalized(t, view.rows["down"][0])
-		keycap := gtktest.WatchFinalized(t, view.keycaps["down"][0])
-		group := gtktest.WatchFinalized(t, &view.groupBoxes[0].Widget)
+		row := gtktest.WatchFinalized(view.rows["down"][0])
+		keycap := gtktest.WatchFinalized(view.keycaps["down"][0])
+		group := gtktest.WatchFinalized(&view.groupBoxes[0].Widget)
 
 		view.setLegend(nil)
 		require.True(t, *row, "a replaced legend row is released")
@@ -43,14 +43,14 @@ func TestGTKModeToasterViewReleasesWidgets(t *testing.T) {
 
 		view.setLegend(groups)
 		view.layoutColumns(1)
-		column := gtktest.WatchFinalized(t, &view.columnBoxes[0].Widget)
+		column := gtktest.WatchFinalized(&view.columnBoxes[0].Widget)
 		view.layoutColumns(2)
 		require.True(t, *column, "a column dropped by a relayout is released")
 
-		pill := gtktest.WatchFinalized(t, &view.pill.Widget)
-		body := gtktest.WatchFinalized(t, &view.root.Widget)
-		label := gtktest.WatchFinalized(t, &view.pillLabel.Widget)
-		lastRow := gtktest.WatchFinalized(t, view.rows["down"][0])
+		pill := gtktest.WatchFinalized(&view.pill.Widget)
+		body := gtktest.WatchFinalized(&view.root.Widget)
+		label := gtktest.WatchFinalized(&view.pillLabel.Widget)
+		lastRow := gtktest.WatchFinalized(view.rows["down"][0])
 		view.destroy()
 		require.True(t, *pill, "destroy releases the pill")
 		require.True(t, *body, "destroy releases the legend body")
@@ -59,7 +59,7 @@ func TestGTKModeToasterViewReleasesWidgets(t *testing.T) {
 
 		frame := newModeFrame(overlay)
 		require.NotNil(t, frame)
-		border := gtktest.WatchFinalized(t, &frame.border.Widget)
+		border := gtktest.WatchFinalized(&frame.border.Widget)
 		frame.destroy()
 		require.True(t, *border, "destroy releases the mode frame border")
 

@@ -56,7 +56,7 @@ func TestGTKSessionManagerReleasesRowsOnRepopulate(t *testing.T) {
 		refs := sm.sessionRows["yesterday"]
 		assert.True(t, refs.detailsBuilt)
 
-		rows := watchRows(t, sm.listBox)
+		rows := watchRows(sm.listBox)
 		assert.Len(t, sm.listRowToSession, 6, "three day dividers and three sessions")
 		assert.Equal(t, len(rows), gtktest.CountAlive(rows))
 
@@ -77,7 +77,7 @@ func TestGTKSessionManagerReleasesRowsOnRepopulate(t *testing.T) {
 		sm.selectNext()
 		assert.Equal(t, sm.sessionToListRow[2], selectedRowIndex(sm.listBox))
 
-		rows = watchRows(t, sm.listBox)
+		rows = watchRows(sm.listBox)
 		sm.populateList()
 		assert.Zero(t, gtktest.CountAlive(rows), "rows with built details are released")
 	})
@@ -89,7 +89,7 @@ func TestGTKSessionManagerReleasesRowsOnHide(t *testing.T) {
 		sm := openSessionManagerForReleaseTest(ctx)
 		defer sm.Destroy()
 		sm.toggleExpanded()
-		rows := watchRows(t, sm.listBox)
+		rows := watchRows(sm.listBox)
 
 		sm.Hide(ctx)
 		assert.Zero(t, gtktest.CountAlive(rows))
@@ -102,7 +102,7 @@ func TestGTKSessionManagerReleasesRowsOnDestroy(t *testing.T) {
 	gtktest.RunOnMain(t, func() {
 		sm := openSessionManagerForReleaseTest(context.Background())
 		sm.toggleExpanded()
-		rows := watchRows(t, sm.listBox)
+		rows := watchRows(sm.listBox)
 
 		sm.Destroy()
 		sm.Destroy()

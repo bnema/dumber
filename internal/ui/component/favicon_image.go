@@ -32,30 +32,31 @@ func trackFaviconImage(image *gtk.Image) uintptr {
 	return id
 }
 
-// setTrackedFavicon updates the image unless it was released in the meantime.
-func setTrackedFavicon(id uintptr, texture *gdk.Texture) {
-	if image := liveFaviconImages[id]; image != nil {
-		image.SetFromPaintable(texture)
+// faviconSetter returns a callback that shows a favicon in image. It may run
+// after the image was released, and then does nothing.
+func faviconSetter(image *gtk.Image) func(*gdk.Texture) {
+	id := trackFaviconImage(image)
+	return func(texture *gdk.Texture) {
+		if texture == nil {
+			return
+		}
+		cb := glib.SourceFunc(func(uintptr) bool {
+			if live := liveFaviconImages[id]; live != nil {
+				live.SetFromPaintable(texture)
+			}
+			return false
+		})
+		glib.IdleAdd(&cb, 0)
 	}
 }
 
 // loadFaviconInto replaces the image's fallback icon once a favicon is available.
 // The image keeps its fallback when the adapter is nil or nothing is found.
-// The image may be released before the favicon arrives. Call it from the GTK
-// main thread, while the caller still holds a reference to the image.
+// Call it from the GTK main thread, while the caller still holds a reference to
+// the image. The image may be released before the favicon arrives.
 func loadFaviconInto(ctx context.Context, favicons *adapter.FaviconAdapter, image *gtk.Image, pageURL string) {
 	if favicons == nil || image == nil || pageURL == "" {
 		return
 	}
-	id := trackFaviconImage(image)
-	favicons.Load(ctx, pageURL, func(texture *gdk.Texture) {
-		if texture == nil {
-			return
-		}
-		cb := glib.SourceFunc(func(uintptr) bool {
-			setTrackedFavicon(id, texture)
-			return false
-		})
-		glib.IdleAdd(&cb, 0)
-	})
+	favicons.Load(ctx, pageURL, faviconSetter(image))
 }

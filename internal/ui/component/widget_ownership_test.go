@@ -24,7 +24,7 @@ func TestGTKOwnedRowIsReleasedWithItsList(t *testing.T) {
 		assert.NotNil(t, borrowedSelectedRow(listBox))
 		assert.Nil(t, borrowedRowAt(listBox, 1))
 
-		widgets := gtktest.WatchTree(t, &row.Widget)
+		widgets := gtktest.WatchTree(&row.Widget)
 		assert.Len(t, widgets, 3, "row, box and label")
 		assert.Equal(t, 3, gtktest.CountAlive(widgets))
 		listBox.RemoveAll()
@@ -37,15 +37,24 @@ func TestGTKLateFaviconSkipsReleasedImage(t *testing.T) {
 		pixel := []byte{255, 0, 0, 255}
 		texture := gdk.NewMemoryTexture(1, 1, gdk.MemoryR8g8b8a8Value, glib.NewBytes(pixel, uint(len(pixel))), 4)
 
+		runIdle := func() {
+			for glib.MainContextDefault().Iteration(false) {
+			}
+		}
+
 		image := gtk.NewImage()
-		id := trackFaviconImage(image)
-		setTrackedFavicon(id, &texture.Texture)
+		setFavicon := faviconSetter(image)
+		setFavicon(&texture.Texture)
+		runIdle()
 		assert.Equal(t, gtk.ImagePaintableValue, image.GetStorageType(), "a live image gets its favicon")
 
-		finalized := gtktest.WatchFinalized(t, &image.Widget)
+		setFavicon(&texture.Texture) // queued before the release
+		released := gtktest.WatchFinalized(&image.Widget)
+		tracked := len(liveFaviconImages)
 		image.Unref()
-		assert.True(t, *finalized, "tracking does not keep the image alive")
-		assert.NotContains(t, liveFaviconImages, id)
-		assert.NotPanics(t, func() { setTrackedFavicon(id, &texture.Texture) })
+		assert.True(t, *released, "a pending favicon does not keep the image alive")
+		assert.Len(t, liveFaviconImages, tracked-1)
+		setFavicon(&texture.Texture) // arrives after the release
+		assert.NotPanics(t, runIdle)
 	})
 }

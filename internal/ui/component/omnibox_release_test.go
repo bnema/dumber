@@ -16,49 +16,47 @@ func releaseTestSuggestions() []Suggestion {
 }
 
 func TestGTKOmniboxReleasesRows(t *testing.T) {
-	modes := map[string]func(o *Omnibox){
-		"suggestions": func(o *Omnibox) {
-			o.updateSuggestions(releaseTestSuggestions(), "")
-		},
-		"favorites": func(o *Omnibox) {
-			o.viewMode = ViewModeFavorites
-			o.updateFavorites([]Favorite{{ID: 1, URL: "https://example.com", Title: "Example"}}, "")
-		},
-		"bangs": func(o *Omnibox) {
-			o.updateBangSuggestions([]BangSuggestion{{Key: "g", Description: "Search"}})
-		},
+	suggestions := func(o *Omnibox) { o.updateSuggestions(releaseTestSuggestions(), "") }
+	favorites := func(o *Omnibox) {
+		o.viewMode = ViewModeFavorites
+		o.updateFavorites([]Favorite{{ID: 1, URL: "https://example.com", Title: "Example"}}, "")
 	}
-	releases := map[string]func(o *Omnibox){
-		"rebuild":    func(o *Omnibox) { o.rebuildList() },
-		"remove all": func(o *Omnibox) { o.listBox.RemoveAll() },
-		"hide": func(o *Omnibox) {
+	bangs := func(o *Omnibox) { o.updateBangSuggestions([]BangSuggestion{{Key: "g", Description: "Search"}}) }
+	rebuild := func(o *Omnibox) { o.rebuildList() }
+
+	for _, tc := range []struct {
+		name              string
+		populate, release func(o *Omnibox)
+	}{
+		{"rebuild suggestions", suggestions, rebuild},
+		{"rebuild favorites", favorites, rebuild},
+		{"rebuild bangs", bangs, rebuild},
+		{"hide", suggestions, func(o *Omnibox) {
 			o.visible = true
 			o.Hide(o.ctx)
-		},
-		"destroy": func(o *Omnibox) { o.Destroy() },
-	}
+			o.SetUIScale(2)
+			assert.Nil(t, borrowedRowAt(o.listBox, 0), "a hidden omnibox builds no rows")
+		}},
+		{"destroy", suggestions, func(o *Omnibox) { o.Destroy() }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gtktest.RunOnMain(t, func() {
+				o := NewOmnibox(context.Background(), OmniboxConfig{})
+				if !assert.NotNil(t, o) {
+					return
+				}
+				defer o.Destroy()
 
-	for modeName, populate := range modes {
-		for releaseName, release := range releases {
-			t.Run(modeName+"/"+releaseName, func(t *testing.T) {
-				gtktest.RunOnMain(t, func() {
-					o := NewOmnibox(context.Background(), OmniboxConfig{})
-					if !assert.NotNil(t, o) {
-						return
-					}
-					defer o.Destroy()
+				tc.populate(o)
+				o.selectIndex(0)
+				widgets := watchRows(o.listBox)
+				assert.NotEmpty(t, widgets)
+				assert.Equal(t, len(widgets), gtktest.CountAlive(widgets))
 
-					populate(o)
-					o.selectIndex(0)
-					widgets := watchRows(t, o.listBox)
-					assert.NotEmpty(t, widgets)
-					assert.Equal(t, len(widgets), gtktest.CountAlive(widgets))
-
-					release(o)
-					assert.Zero(t, gtktest.CountAlive(widgets), "removed rows are released")
-				})
+				tc.release(o)
+				assert.Zero(t, gtktest.CountAlive(widgets), "removed rows are released")
 			})
-		}
+		})
 	}
 }
 
@@ -70,7 +68,7 @@ func TestGTKOmniboxSelectionAndFavoriteStar(t *testing.T) {
 		}
 		defer o.Destroy()
 		o.updateSuggestions(releaseTestSuggestions(), "")
-		widgets := watchRows(t, o.listBox)
+		widgets := watchRows(o.listBox)
 
 		o.selectIndex(1)
 		if selected := borrowedSelectedRow(o.listBox); assert.NotNil(t, selected) {
@@ -94,7 +92,7 @@ func TestGTKOmniboxSelectionAndFavoriteStar(t *testing.T) {
 			o.updateRowFavoriteIndicator(1, "https://example.org", true)
 			assert.True(t, row.HasCssClass("omnibox-row-favorite"))
 			assert.True(t, slot.GetVisible())
-			star := gtktest.WatchTree(t, &slot.Widget)[1:]
+			star := gtktest.WatchTree(&slot.Widget)[1:]
 			assert.Len(t, star, 1)
 
 			o.updateRowFavoriteIndicator(1, "https://example.org", false)

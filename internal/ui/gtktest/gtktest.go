@@ -15,7 +15,8 @@ const mainThreadTimeout = 30 * time.Second
 
 // RunOnMain runs fn on the GTK main context and waits for it. It skips the test
 // when no display is available. As fn may run on another goroutine, use assert
-// rather than require inside it.
+// rather than require inside it. The timeout only covers a main context owned by
+// another thread: otherwise fn runs right here and nothing can interrupt it.
 func RunOnMain(t *testing.T, fn func()) {
 	t.Helper()
 	if !gtk.InitCheck() || gdk.DisplayGetDefault() == nil {
@@ -35,22 +36,35 @@ func RunOnMain(t *testing.T, fn func()) {
 	}
 }
 
-// WatchFinalized reports, through the returned flag, when widget is finalized.
-func WatchFinalized(t *testing.T, widget *gtk.Widget) *bool {
-	t.Helper()
-	finalized := new(bool)
-	notify := gobject.WeakNotify(func(_, _ uintptr) { *finalized = true })
-	t.Cleanup(func() { _ = notify })
-	widget.WeakRef(&notify, 0)
-	return finalized
+// watched holds the flag of each watched widget, by ID, until it is released.
+// All widgets share one callback: purego never frees a callback slot and has a
+// fixed number of them. GTK main thread only.
+var (
+	watched     = make(map[uintptr]*bool)
+	lastWatchID uintptr
+
+	markReleased = gobject.WeakNotify(func(id, _ uintptr) {
+		*watched[id] = true
+		delete(watched, id)
+	})
+)
+
+// WatchFinalized reports, through the returned flag, when widget is released.
+// GTK notifies on dispose, so the flag proves nothing for a widget that is
+// destroyed explicitly, such as a window.
+func WatchFinalized(widget *gtk.Widget) *bool {
+	lastWatchID++
+	released := new(bool)
+	watched[lastWatchID] = released
+	widget.WeakRef(&markReleased, lastWatchID)
+	return released
 }
 
 // WatchTree watches widget and all its descendants, without keeping any alive.
-func WatchTree(t *testing.T, widget *gtk.Widget) []*bool {
-	t.Helper()
-	flags := []*bool{WatchFinalized(t, widget)}
+func WatchTree(widget *gtk.Widget) []*bool {
+	flags := []*bool{WatchFinalized(widget)}
 	for child := widget.GetFirstChild(); child != nil; {
-		flags = append(flags, WatchTree(t, child)...)
+		flags = append(flags, WatchTree(child)...)
 		next := child.GetNextSibling()
 		child.Unref()
 		child = next
@@ -58,7 +72,7 @@ func WatchTree(t *testing.T, widget *gtk.Widget) []*bool {
 	return flags
 }
 
-// CountAlive returns how many watched widgets are not finalized yet.
+// CountAlive returns how many watched widgets are not released yet.
 func CountAlive(flags []*bool) int {
 	alive := 0
 	for _, finalized := range flags {
