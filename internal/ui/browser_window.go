@@ -115,7 +115,10 @@ func (bw *browserWindow) clearShellState() {
 		bw.modeFrame.destroy()
 		bw.modeFrame = nil
 	}
-	bw.sessionManager = nil
+	if bw.sessionManager != nil {
+		bw.sessionManager.Destroy()
+		bw.sessionManager = nil
+	}
 	bw.tabPicker = nil
 	bw.tabPickerWidget = nil
 	bw.tabPickerPaneID = ""
