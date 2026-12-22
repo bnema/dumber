@@ -56,8 +56,10 @@ func newPopupBridgeSurface(
 	}
 	overlay.SetChild(mainWidget)
 	popupWidget.SetVisible(false)
-	popupWidget.SetHalign(gtk.AlignStartValue)
-	popupWidget.SetValign(gtk.AlignStartValue)
+	// Fill the rectangle given by get-child-position. Any other alignment shrinks the
+	// widget to its natural size, which is zero for the GLArea of the egl stack.
+	popupWidget.SetHalign(gtk.AlignFillValue)
+	popupWidget.SetValign(gtk.AlignFillValue)
 	popupWidget.SetHexpand(false)
 	popupWidget.SetVexpand(false)
 	popupWidget.SetCanTarget(false)
@@ -138,15 +140,17 @@ func (s *popupBridgeSurface) SetPopupVisible(visible bool) {
 	if s == nil || s.popupWidget == nil {
 		return
 	}
+	// Show first: the GLArea of the egl stack has no GL context until it is realized.
+	s.popupWidget.SetVisible(visible)
 	if visible {
 		if err := s.PrepareOnGTKThread(); err != nil {
+			s.popupWidget.SetVisible(false)
 			logging.FromContext(popupSurfaceLogContext(s.ctx)).Error().
 				Err(err).
 				Msg("cef: popupBridgeSurface.SetPopupVisible failed to PrepareOnGTKThread")
 			return
 		}
 	}
-	s.popupWidget.SetVisible(visible)
 	if s.root != nil {
 		s.root.QueueAllocate()
 	}
