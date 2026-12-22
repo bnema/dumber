@@ -354,7 +354,7 @@ func (fs *FavoritesSidebar) selectedFavorite() *entity.Favorite {
 	}
 	idx := firstSelectableIndex(fs.displayRows)
 	if fs.listBox != nil {
-		if row := fs.listBox.GetSelectedRow(); row != nil {
+		if row := borrowedSelectedRow(fs.listBox); row != nil {
 			idx = listBoxRowIndex(row)
 		}
 	}

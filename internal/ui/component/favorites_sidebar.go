@@ -149,7 +149,8 @@ func (fs *FavoritesSidebar) Hide() {
 	fs.mu.Unlock()
 }
 
-// Destroy cancels background work and marks the sidebar destroyed. Nil-safe.
+// Destroy cancels background work, releases the rows and marks the sidebar
+// destroyed. Must be called on the GTK main thread. Nil-safe.
 func (fs *FavoritesSidebar) Destroy() {
 	if fs == nil {
 		return
@@ -160,9 +161,14 @@ func (fs *FavoritesSidebar) Destroy() {
 		return
 	}
 	fs.destroyed = true
+	listBox := fs.listBox
 	fs.mu.Unlock()
 	if fs.cancel != nil {
 		fs.cancel()
+	}
+	// Outside the lock: signal callbacks may take it.
+	if listBox != nil {
+		listBox.RemoveAll()
 	}
 }
 

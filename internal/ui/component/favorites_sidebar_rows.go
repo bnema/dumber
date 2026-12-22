@@ -237,13 +237,14 @@ func (fs *FavoritesSidebar) appendNoticeRow(listBox *gtk.ListBox, text string) {
 	label.SetXalign(0.0)
 	row := gtk.NewListBoxRow()
 	if row == nil {
+		label.Unref()
 		return
 	}
 	row.SetSelectable(false)
 	row.SetCanFocus(false)
 	row.SetActivatable(false)
-	row.SetChild(&label.Widget)
-	listBox.Append(&row.Widget)
+	setOwnedRowChild(row, &label.Widget)
+	appendOwnedRow(listBox, row)
 }
 
 func (fs *FavoritesSidebar) appendFavoriteRow(listBox *gtk.ListBox, displayRow favoriteSidebarDisplayRow) {
@@ -262,6 +263,7 @@ func (fs *FavoritesSidebar) appendFavoriteRow(listBox *gtk.ListBox, displayRow f
 
 	row := gtk.NewListBoxRow()
 	if row == nil {
+		rowBox.Unref()
 		return
 	}
 	row.AddCssClass("sidebar-row")
@@ -270,8 +272,8 @@ func (fs *FavoritesSidebar) appendFavoriteRow(listBox *gtk.ListBox, displayRow f
 	row.SetActivatable(displayRow.Selectable)
 	row.SetCanFocus(displayRow.Selectable)
 	row.SetFocusOnClick(displayRow.Selectable)
-	row.SetChild(&rowBox.Widget)
-	listBox.Append(&row.Widget)
+	setOwnedRowChild(row, &rowBox.Widget)
+	appendOwnedRow(listBox, row)
 }
 
 func appendFavoriteRowTitle(rowBox *gtk.Box, fav *entity.Favorite) {
@@ -285,7 +287,7 @@ func appendFavoriteRowTitle(rowBox *gtk.Box, fav *entity.Favorite) {
 	title.SetXalign(0.0)
 	title.SetHexpand(true)
 	title.SetEllipsize(pango.EllipsizeEndValue)
-	rowBox.Append(&title.Widget)
+	appendOwned(rowBox, &title.Widget)
 }
 
 func appendFavoriteRowSubtitle(rowBox *gtk.Box, fav *entity.Favorite) {
@@ -302,17 +304,17 @@ func appendFavoriteRowSubtitle(rowBox *gtk.Box, fav *entity.Favorite) {
 		url.SetXalign(0.0)
 		url.SetHexpand(true)
 		url.SetEllipsize(pango.EllipsizeEndValue)
-		sub.Append(&url.Widget)
+		appendOwned(sub, &url.Widget)
 	}
 	if fav.ShortcutKey != nil {
 		badge := fmt.Sprintf("Shortcut %d", *fav.ShortcutKey)
 		badgeLabel := gtk.NewLabel(&badge)
 		if badgeLabel != nil {
 			badgeLabel.AddCssClass("favorites-sidebar-shortcut-badge")
-			sub.Append(&badgeLabel.Widget)
+			appendOwned(sub, &badgeLabel.Widget)
 		}
 	}
-	rowBox.Append(&sub.Widget)
+	appendOwned(rowBox, &sub.Widget)
 }
 
 func appendFavoriteRowTags(rowBox *gtk.Box, favoriteTags []entity.Tag) {
@@ -329,20 +331,20 @@ func appendFavoriteRowTags(rowBox *gtk.Box, favoriteTags []entity.Tag) {
 		label := gtk.NewLabel(&name)
 		if label != nil {
 			label.AddCssClass("favorites-sidebar-tag-chip")
-			tags.Append(&label.Widget)
+			appendOwned(tags, &label.Widget)
 		}
 	}
-	rowBox.Append(&tags.Widget)
+	appendOwned(rowBox, &tags.Widget)
 }
 
 func (fs *FavoritesSidebar) ensureAtLeastOneSelectionInListBox(listBox *gtk.ListBox) {
-	if listBox == nil || listBox.GetSelectedRow() != nil {
+	if listBox == nil || borrowedSelectedRow(listBox) != nil {
 		return
 	}
 	fs.mu.RLock()
 	index := firstSelectableIndex(fs.displayRows)
 	fs.mu.RUnlock()
-	if row := listBox.GetRowAtIndex(index); row != nil {
+	if row := borrowedRowAt(listBox, index); row != nil {
 		listBox.SelectRow(row)
 	}
 }
