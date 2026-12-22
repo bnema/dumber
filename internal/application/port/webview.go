@@ -356,6 +356,22 @@ type WebViewFactory interface {
 	CreateRelated(ctx context.Context, parentID WebViewID) (WebView, error)
 }
 
+// SleepBlocker names why the browser of a hidden view must stay alive. It is empty when it may be closed.
+type SleepBlocker string
+
+const (
+	SleepBlockerNone     SleepBlocker = ""
+	SleepBlockerAudio    SleepBlocker = "audio"
+	SleepBlockerCapture  SleepBlocker = "capture"
+	SleepBlockerForm     SleepBlocker = "form"
+	SleepBlockerDownload SleepBlocker = "download"
+	SleepBlockerPopup    SleepBlocker = "popup"
+	SleepBlockerUnknown  SleepBlocker = "unknown"
+)
+
+// SleepCapable is implemented by engines whose views can be closed while hidden and loaded again later. A view without it never sleeps.
+type SleepCapable interface{ SleepBlocker() SleepBlocker }
+
 // DevToolsOpener is an optional capability for WebViews that support developer tools.
 type DevToolsOpener interface {
 	OpenDevTools()
