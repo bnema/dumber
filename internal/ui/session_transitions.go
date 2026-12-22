@@ -39,7 +39,7 @@ func (a *App) bindSessionSnapshots() {
 }
 
 // noteQuitting captures the session before its windows are torn down, with or without
-// residency.
+// residency. Only the first report captures it.
 func (a *App) noteQuitting() {
 	if a.deps != nil && a.deps.SessionWindows != nil {
 		a.deps.SessionWindows.Quitting(a.sessionContext())
@@ -56,15 +56,22 @@ func (a *App) noteWindowOpening() {
 // noteWindowClosing reports the loss of the last window, before its tabs are
 // released. windowID is empty for a window that was never registered. Idle expiry
 // waits until the session is settled. Repeated reports are harmless.
+//
+// Without residency the process exits with its last window, so the session is captured
+// for the quit. A window that was never registered is left out: the process may go on
+// without it, and that capture stops every later save.
 func (a *App) noteWindowClosing(windowID string) {
-	sessions := a.sessionWindows()
-	if sessions == nil {
-		return
-	}
 	for id := range a.browserWindows {
 		if id != windowID {
 			return
 		}
+	}
+	sessions := a.sessionWindows()
+	if sessions == nil {
+		if windowID != "" {
+			a.noteQuitting()
+		}
+		return
 	}
 	started := sessions.LastWindowClosing(a.sessionContext(), func() {
 		a.residency.DispatchToGTK(func() {

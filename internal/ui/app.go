@@ -3145,10 +3145,11 @@ func (a *App) onShutdown(ctx context.Context) {
 	a.unsubscribeResidencyQuiescence()
 
 	// Persistence drain barriers, in teardown order. The final session state is
-	// captured here and saved in the background; ending the session after this
-	// loop waits for it. The history recorder flushes synchronously on Close. All
-	// other persistence owners are synchronous use-case calls with no
-	// background work, so no additional drain exists.
+	// captured here, unless the last window closing already did it, and saved in the
+	// background; ending the session after this loop waits for it. The history
+	// recorder flushes synchronously on Close. All other persistence owners are
+	// synchronous use-case calls with no background work, so no additional drain
+	// exists.
 	a.noteQuitting()
 	if a.snapshotService != nil {
 		if err := a.snapshotService.Stop(ctx); err != nil {
