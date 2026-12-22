@@ -88,9 +88,7 @@ func (c *Coordinator) onLoadCommitted(ctx context.Context, paneID entity.PaneID,
 	}
 
 	// Record history - URI is guaranteed to be correct at LoadCommitted
-	if c.onHistoryRecord != nil {
-		c.onHistoryRecord(ctx, paneID, uri)
-	}
+	c.recordHistory(ctx, paneID, uri)
 
 	// Resolve favicon for stacked title bar (fills gap when WebKit doesn't emit notify::favicon)
 	c.resolveCommittedFavicon(ctx, paneID, wv)
@@ -159,9 +157,7 @@ func (c *Coordinator) onSPANavigation(ctx context.Context, paneID entity.PaneID,
 	c.updatePaneURI(paneID, uri)
 
 	// Record history for SPA navigation
-	if c.onHistoryRecord != nil {
-		c.onHistoryRecord(ctx, paneID, uri)
-	}
+	c.recordHistory(ctx, paneID, uri)
 }
 
 // updatePaneURI updates the pane's URI in the domain model.

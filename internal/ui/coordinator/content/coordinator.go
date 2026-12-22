@@ -33,6 +33,11 @@ type Coordinator struct {
 	webViewPaneIDs map[port.WebViewID]entity.PaneID
 	webViewsMu     sync.RWMutex
 
+	// sleepMu is acquired before webViewsMu when both are needed. Entries stay
+	// after WebView reacquisition until the first real commit consumes them.
+	sleepingPanes map[entity.PaneID]string
+	sleepMu       sync.RWMutex
+
 	activePaneOverride   entity.PaneID
 	activePaneOverrideMu sync.RWMutex
 
@@ -107,7 +112,7 @@ type Coordinator struct {
 	// notifications to re-run when such a page finishes loading.
 	committedSystemViewPanes map[entity.PaneID]bool
 	pendingSystemViewNotify  map[entity.PaneID][]string
-	prefersDarkWebUI       bool
+	prefersDarkWebUI         bool
 
 	// Gesture action handler for mouse button navigation
 	gestureActionHandler input.ActionHandler
@@ -191,6 +196,7 @@ func NewCoordinator(
 		permissionUC:           permissionUC,
 		webViews:               make(map[entity.PaneID]port.WebView),
 		webViewPaneIDs:         make(map[port.WebViewID]entity.PaneID),
+		sleepingPanes:          make(map[entity.PaneID]string),
 		paneTitles:             make(map[entity.PaneID]string),
 		navOrigins:             make(map[entity.PaneID]string),
 		pendingReveal:          make(map[entity.PaneID]webViewIdentity),
