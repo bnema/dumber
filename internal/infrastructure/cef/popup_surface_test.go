@@ -5,9 +5,9 @@ import (
 	"runtime"
 	"testing"
 
+	"bnema.dev/dumber/internal/ui/gtktest"
 	purecef "bnema.dev/purego-cef/cef"
 	cef2gtk "bnema.dev/purego-cef2gtk"
-	"bnema.dev/puregotk/v4/gdk"
 	"bnema.dev/puregotk/v4/glib"
 	"bnema.dev/puregotk/v4/gtk"
 	"github.com/stretchr/testify/require"
@@ -19,9 +19,7 @@ import (
 func TestPopupSurfaceShowsPopupAtCEFGeometry(t *testing.T) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
-	if !gtk.InitCheck() || gdk.DisplayGetDefault() == nil {
-		t.Skip("needs a display")
-	}
+	gtktest.RequireDisplay(t)
 	mainContext := glib.MainContextDefault()
 	require.True(t, mainContext.Acquire())
 	defer mainContext.Release()

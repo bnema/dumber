@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"bnema.dev/dumber/internal/application/port"
+	"bnema.dev/dumber/internal/ui/gtktest"
 	purecef "bnema.dev/purego-cef/cef"
 	cefmocks "bnema.dev/purego-cef/cef/mocks"
 	cef2gtk "bnema.dev/purego-cef2gtk"
@@ -456,9 +457,7 @@ func TestSleepKeyHookDisconnectsWithoutBridge(t *testing.T) {
 func TestSleepKeyHookDisconnectsDuringDestroy(t *testing.T) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
-	if !gtk.InitCheck() || gdk.DisplayGetDefault() == nil {
-		t.Skip("needs a display")
-	}
+	gtktest.RequireDisplay(t)
 	mainContext := glib.MainContextDefault()
 	require.True(t, mainContext.Acquire())
 	defer mainContext.Release()
@@ -487,9 +486,7 @@ func TestSleepKeyHookDisconnectsDuringDestroy(t *testing.T) {
 func TestSleepKeyHookUsesCapturePhaseAndDisconnects(t *testing.T) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
-	if !gtk.InitCheck() || gdk.DisplayGetDefault() == nil {
-		t.Skip("needs a display")
-	}
+	gtktest.RequireDisplay(t)
 	mainContext := glib.MainContextDefault()
 	require.True(t, mainContext.Acquire())
 	defer mainContext.Release()

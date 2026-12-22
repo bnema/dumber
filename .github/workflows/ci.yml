@@ -102,11 +102,16 @@ jobs:
     runs-on: ubuntu-latest
     container:
       image: archlinux:latest
+      # An init process reaps the headless screen and the processes tests leave.
+      options: --init
+    env:
+      NEFERWL_VERSION: 0.21.0
+      NEFERWL_SHA256: c120b367f0bcbad8776c8cd0952b05d8c09ba8dc4288b38cd8a7ad0da6a363a2
     steps:
       - name: Install dependencies
         run: |
           for attempt in 1 2 3; do
-            if pacman -Syu --noconfirm && pacman -S --noconfirm git go webkitgtk-6.0 gtk4 gtk4-layer-shell libadwaita gobject-introspection base-devel brotli dbus nodejs; then
+            if pacman -Syu --noconfirm && pacman -S --noconfirm git go webkitgtk-6.0 gtk4 gtk4-layer-shell libadwaita gobject-introspection base-devel brotli dbus nodejs wayland libxkbcommon libinput seatd vulkan-icd-loader vulkan-swrast; then
               exit 0
             fi
             if [ "$attempt" -eq 3 ]; then
@@ -136,13 +141,20 @@ jobs:
             ${{ runner.os }}-go-build-
       - name: Build application and systemviews assets
         run: make build
+      # GTK tests run on a headless NeferWL screen; vulkan-swrast replaces the GPU.
+      - name: Install NeferWL
+        run: |
+          archive="neferwl_${NEFERWL_VERSION}_linux_amd64.tar.gz"
+          curl -fsSL --retry 3 -o "/tmp/${archive}" \
+            "https://git.bnema.dev/neferwl/releases/download/v${NEFERWL_VERSION}/${archive}"
+          echo "${NEFERWL_SHA256}  /tmp/${archive}" | sha256sum -c -
+          tar -xzf "/tmp/${archive}" -C /usr/local/bin neferwl
+          neferwl version
       - name: Run tests
         env:
-          GDK_BACKEND: wayland
-          WAYLAND_DISPLAY: wayland-0
           DUMBER_REQUIRE_SYSTEMVIEWS_WASM: 1
           DUMBER_REQUIRE_NODE: 1
-        run: go test -v ./...
+        run: make test-headless
       - name: Verify purego-only constraints
         run: make verify-purego
       - name: Verify CGO-disabled build

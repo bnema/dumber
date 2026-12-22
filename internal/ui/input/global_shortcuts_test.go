@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"bnema.dev/dumber/internal/ui/gtktest"
 	"bnema.dev/puregotk/v4/gdk"
 	"bnema.dev/puregotk/v4/gio"
 	"bnema.dev/puregotk/v4/gtk"
@@ -62,13 +63,7 @@ func TestGlobalShortcutHandlerCallbackBudgetIsIndependentOfShortcutCount(t *test
 var testAppCount atomic.Uint64
 
 func TestGlobalShortcutHandlerUsesDistinctNamedActionsAcrossReloads(t *testing.T) {
-	if !gtk.InitCheck() {
-		t.Skip("GTK native display prerequisite unavailable (gtk.InitCheck returned false)")
-	}
-	display := gdk.DisplayGetDefault()
-	if display == nil {
-		t.Skip("GTK native display prerequisite unavailable (no default GDK display)")
-	}
+	gtktest.RequireDisplay(t)
 	appID := fmt.Sprintf("com.dumber.GlobalShortcutHandlerTest%d", testAppCount.Add(1))
 	app := gtk.NewApplication(&appID, gio.GApplicationNonUniqueValue)
 	if app == nil {

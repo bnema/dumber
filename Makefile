@@ -1,6 +1,6 @@
 # Makefile for dumber (Clean Architecture - puregotk)
 
-.PHONY: build build-systemviews generate-systemviews build-quick install-local test test-gtk-windows lint staticcheck clean install-tools install-golangci-lint install-staticcheck install-mockery mocks dev generate help init man flatpak-deps flatpak-build flatpak-install flatpak-run flatpak-clean stress stress-omnibox-callbacks verify-purego verify-generated verify-systemviews-assets check
+.PHONY: build build-systemviews generate-systemviews build-quick install-local test test-headless lint staticcheck clean install-tools install-golangci-lint install-staticcheck install-mockery mocks dev generate help init man flatpak-deps flatpak-build flatpak-install flatpak-run flatpak-clean stress stress-omnibox-callbacks verify-purego verify-generated verify-systemviews-assets check
 
 # Load local overrides from .env.local if present (Makefile syntax)
 ifneq (,$(wildcard .env.local))
@@ -144,8 +144,8 @@ test: ## Run tests
 # (enabled by -race) rejects. Dumber's own packages keep the check.
 RACE_GCFLAGS=-gcflags='bnema.dev/puregotk/...=-d=checkptr=0'
 
-test-gtk-windows: ## Run the tests that open real windows (use an isolated display)
-	DUMBER_GTK_WINDOW_TESTS=1 GOFLAGS=-mod=mod go test -count=1 -v -run 'TestGTKFavoritesSidebar' ./internal/ui/component
+test-headless: ## Run all tests, including GTK windows, on an invisible NeferWL screen
+	./scripts/run_headless.sh $(MAKE) test
 
 test-race: ## Run tests with race detection
 	@echo "Running tests with race detection..."

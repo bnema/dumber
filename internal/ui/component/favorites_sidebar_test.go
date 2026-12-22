@@ -10,6 +10,7 @@ import (
 
 	"bnema.dev/dumber/internal/application/dto"
 	"bnema.dev/dumber/internal/domain/entity"
+	"bnema.dev/dumber/internal/ui/gtktest"
 	"bnema.dev/puregotk/v4/gdk"
 	"bnema.dev/puregotk/v4/glib"
 	"bnema.dev/puregotk/v4/gtk"
@@ -502,9 +503,7 @@ func TestFavoritesSidebarFormTagSelectionAndEditSynchronization(t *testing.T) {
 func TestFavoritesSidebarDirectionalFocusMovesDirectlyBetweenSearchAndFirstFavorite(t *testing.T) {
 	fav := &entity.Favorite{ID: 1, URL: "https://go.dev"}
 	fs := newFavoritesSidebarHarness([]*entity.Favorite{fav}, nil)
-	if !gtk.InitCheck() {
-		t.Skip("GTK native display prerequisite unavailable (gtk.InitCheck returned false)")
-	}
+	gtktest.RequireDisplay(t)
 	listBox := gtk.NewListBox()
 	require.NotNil(t, listBox)
 	row := gtk.NewListBoxRow()
