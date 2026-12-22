@@ -703,32 +703,35 @@ func (sm *SessionManager) selectBySessionIndex(sessionIdx int) {
 	row.GrabFocus()
 }
 
-// followHostSize refits the open modal when the window size changes. The
-// overlay asks for child positions during allocation, where sizes must not
-// change, so the refit runs from an idle callback.
+// followHostSize refits the open modal when the window size changes.
 func (sm *SessionManager) followHostSize() {
 	if sm.hostOverlay == nil || sm.outerBox == nil {
 		return
 	}
-	cb := func(_ gtk.Overlay, widgetPtr uintptr, _ *uintptr) bool {
-		if sm.outerBox == nil || widgetPtr != sm.outerBox.GoPointer() || sm.refitPending ||
-			(sm.hostOverlay.GetAllocatedWidth() == sm.appliedFit.hostWidth && sm.hostOverlay.GetAllocatedHeight() == sm.appliedFit.hostHeight) {
-			return false
-		}
-		sm.refitPending = true
-		idle := glib.SourceFunc(func(uintptr) bool {
-			sm.refitPending = false
-			if sm.IsVisible() {
-				sm.resizeAndCenter()
-				sm.resizeForContent()
-				sm.keepSelectedRowVisibleAfterLayout()
-			}
-			return false
-		})
-		glib.IdleAdd(&idle, 0)
-		return false // keep GTK's default position
-	}
+	cb := sm.onHostLayout
 	sm.positionHandlerID = sm.hostOverlay.ConnectGetChildPosition(&cb)
+}
+
+// onHostLayout handles the overlay's request for a child position. It always
+// returns false to keep GTK's default position. Sizes must not change during
+// allocation, so the refit runs from an idle callback.
+func (sm *SessionManager) onHostLayout(_ gtk.Overlay, widgetPtr uintptr, _ *uintptr) bool {
+	if sm.outerBox == nil || widgetPtr != sm.outerBox.GoPointer() || sm.refitPending ||
+		(sm.hostOverlay.GetAllocatedWidth() == sm.appliedFit.hostWidth && sm.hostOverlay.GetAllocatedHeight() == sm.appliedFit.hostHeight) {
+		return false
+	}
+	sm.refitPending = true
+	idle := glib.SourceFunc(func(uintptr) bool {
+		sm.refitPending = false
+		if sm.IsVisible() {
+			sm.resizeAndCenter()
+			sm.resizeForContent()
+			sm.keepSelectedRowVisibleAfterLayout()
+		}
+		return false
+	})
+	glib.IdleAdd(&idle, 0)
+	return false
 }
 
 // resizeForContent fits the real list content, capped to the scaled row budget.
