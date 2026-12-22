@@ -35,7 +35,6 @@ type sessionRowRefs struct {
 // selectionRevision are captured when deletion starts, on the GTK thread.
 type sessionLoadRequest struct {
 	fresh             bool
-	deletedID         entity.SessionID
 	deletedIndex      int
 	selectionRevision uint64
 }
@@ -61,6 +60,7 @@ type SessionManager struct {
 	visible           bool
 	destroyed         bool
 	loadGeneration    uint64
+	cancelLoad        context.CancelFunc // stops the running load, if any
 	selectionRevision uint64
 	lifecycleVersion  uint64
 	sessions          []entity.SessionInfo
@@ -208,7 +208,7 @@ func (sm *SessionManager) Hide(ctx context.Context) {
 	sm.mu.Lock()
 	wasVisible := sm.visible
 	sm.visible = false
-	sm.loadGeneration++
+	sm.invalidateLoadLocked()
 	sm.lifecycleVersion++
 	sm.expandedSession = ""
 	sm.sessionRows = make(map[entity.SessionID]*sessionRowRefs)
@@ -440,6 +440,15 @@ func (sm *SessionManager) handleKeyPress(keyval uint, _ gdk.ModifierType) bool {
 	return false
 }
 
+// invalidateLoadLocked stops the running load and rejects its queued result.
+func (sm *SessionManager) invalidateLoadLocked() {
+	sm.loadGeneration++
+	if sm.cancelLoad != nil {
+		sm.cancelLoad()
+		sm.cancelLoad = nil
+	}
+}
+
 // startSessionLoad takes a generation on the GTK thread before starting I/O.
 func (sm *SessionManager) startSessionLoad(request sessionLoadRequest) {
 	currentID := sm.currentSessionID()
@@ -448,25 +457,35 @@ func (sm *SessionManager) startSessionLoad(request sessionLoadRequest) {
 		sm.mu.Unlock()
 		return
 	}
-	sm.loadGeneration++
+	sm.invalidateLoadLocked()
 	generation := sm.loadGeneration
 	listUC := sm.listSessionsUC
-	sm.mu.Unlock()
 	if listUC == nil {
+		sm.mu.Unlock()
 		logging.FromContext(sm.ctx).Warn().Msg("listSessionsUC is nil")
 		return
 	}
-	go sm.loadSessions(listUC, generation, request, currentID)
+	ctx, cancel := context.WithCancel(sm.ctx)
+	sm.cancelLoad = cancel
+	sm.mu.Unlock()
+	go func() {
+		defer cancel()
+		sm.loadSessions(ctx, listUC, generation, request, currentID)
+	}()
 }
 
 func (sm *SessionManager) loadSessions(
+	ctx context.Context,
 	listUC *usecase.ListSessionsUseCase,
 	generation uint64,
 	request sessionLoadRequest,
 	currentID entity.SessionID,
 ) {
-	log := logging.FromContext(sm.ctx)
-	output, err := listUC.Execute(sm.ctx, currentID, SessionManagerListDefaults.MaxResults)
+	log := logging.FromContext(ctx)
+	output, err := listUC.Execute(ctx, currentID, SessionManagerListDefaults.MaxResults)
+	if ctx.Err() != nil {
+		return // superseded, hidden or destroyed
+	}
 	if err != nil {
 		log.Error().Err(err).Msg("failed to list sessions")
 		return
@@ -863,6 +882,8 @@ func (sm *SessionManager) restoreExpandedSession(sessionID entity.SessionID) {
 	}
 	refs := sm.sessionRows[sessionID]
 	info := sm.sessions[index]
+	selectedID := sm.selectedSessionIDLocked()
+	selected := sm.sessionRows[selectedID]
 	sm.mu.Unlock()
 	if refs == nil || refs.details == nil {
 		return
@@ -873,7 +894,10 @@ func (sm *SessionManager) restoreExpandedSession(sessionID entity.SessionID) {
 	}
 	refs.details.SetVisible(true)
 	sm.resizeForContent()
-	sm.keepRowVisibleAfterLayout(sessionID, refs.row)
+	// The expanded session may not be the selected one: follow the selection.
+	if selected != nil {
+		sm.keepRowVisibleAfterLayout(selectedID, selected.row)
+	}
 }
 
 func (sm *SessionManager) toggleExpanded() {
@@ -918,8 +942,8 @@ func (sm *SessionManager) toggleExpanded() {
 	}
 }
 
-// keepRowVisibleAfterLayout changes the adjustment only after GTK has allocated
-// the newly visible details. It never changes selection or grabs focus.
+// keepRowVisibleAfterLayout reveals the selected session's row, but only after
+// GTK has allocated newly visible details. It never changes selection or focus.
 func (sm *SessionManager) keepRowVisibleAfterLayout(sessionID entity.SessionID, row *gtk.ListBoxRow) {
 	if row == nil || sm.listBox == nil {
 		return
@@ -932,7 +956,7 @@ func (sm *SessionManager) keepRowVisibleAfterLayout(sessionID entity.SessionID, 
 	sm.scrollLastPageSize = 0
 	callback := new(gtk.TickCallback)
 	*callback = func(_, _, _ uintptr) bool {
-		keepRunning := sm.correctExpandedRowAfterLayout(sessionID, row)
+		keepRunning := sm.correctRowAfterLayout(sessionID, row)
 		if !keepRunning {
 			if sm.scrollTickCallback == callback {
 				sm.scrollTickCallback = nil
@@ -952,12 +976,12 @@ func (sm *SessionManager) keepRowVisibleAfterLayout(sessionID entity.SessionID, 
 	sm.scrollTickCallback = callback
 }
 
-func (sm *SessionManager) correctExpandedRowAfterLayout(sessionID entity.SessionID, row *gtk.ListBoxRow) bool {
+func (sm *SessionManager) correctRowAfterLayout(sessionID entity.SessionID, row *gtk.ListBoxRow) bool {
 	sm.mu.RLock()
-	stillExpanded := sm.visible && !sm.destroyed && sm.expandedSession == sessionID
+	stillSelected := sm.visible && !sm.destroyed && sm.selectedSessionIDLocked() == sessionID
 	currentRefs := sm.sessionRows[sessionID]
 	sm.mu.RUnlock()
-	if !stillExpanded || currentRefs == nil || currentRefs.row != row || sm.scrolledWindow == nil {
+	if !stillSelected || currentRefs == nil || currentRefs.row != row || sm.scrolledWindow == nil {
 		return false
 	}
 	// Compare the row's allocation with its current natural content size, then
@@ -1084,7 +1108,6 @@ func (sm *SessionManager) deleteSelected() {
 	log.Info().Str("session_id", string(sessionID)).Msg("deleting session")
 	sm.mu.RLock()
 	request := sessionLoadRequest{
-		deletedID:         sessionID,
 		deletedIndex:      sm.selectedIndex,
 		selectionRevision: sm.selectionRevision,
 	}
@@ -1098,21 +1121,21 @@ func (sm *SessionManager) deleteSelected() {
 		})
 		cb := glib.SourceFunc(func(_ uintptr) bool {
 			sm.mu.RLock()
-			active := sm.visible && !sm.destroyed && sm.lifecycleVersion == lifecycleVersion
+			sameOpening := sm.visible && !sm.destroyed && sm.lifecycleVersion == lifecycleVersion
 			sm.mu.RUnlock()
-			if !active {
-				return false
-			}
 			if err != nil {
 				log.Error().Err(err).Msg("failed to delete session")
-				if sm.onToast != nil {
+				if sameOpening && sm.onToast != nil {
 					sm.onToast(sm.ctx, "Failed to delete session", ToastError)
 				}
 				return false
 			}
-			if sm.onToast != nil {
+			if sameOpening && sm.onToast != nil {
 				sm.onToast(sm.ctx, "Session deleted", ToastSuccess)
 			}
+			// Reload even if the modal was reopened meanwhile: its list may have
+			// been read before the deletion. It is a no-op while hidden, and the
+			// outdated selection revision keeps the new opening's selection.
 			// startSessionLoad takes the next generation here on the GTK thread;
 			// the database query itself runs in a new goroutine.
 			sm.startSessionLoad(request)
@@ -1131,7 +1154,7 @@ func (sm *SessionManager) Destroy() {
 	}
 	sm.destroyed = true
 	sm.visible = false
-	sm.loadGeneration++
+	sm.invalidateLoadLocked()
 	sm.lifecycleVersion++
 	sm.selectedIndex = -1
 	sm.expandedSession = ""

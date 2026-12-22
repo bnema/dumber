@@ -4,8 +4,11 @@ import (
 	"context"
 	"testing"
 
+	"bnema.dev/dumber/internal/application/usecase"
 	"bnema.dev/dumber/internal/domain/entity"
+	repomocks "bnema.dev/dumber/internal/domain/repository/mocks"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
 
@@ -54,41 +57,55 @@ func TestDecideSessionReload(t *testing.T) {
 		{
 			name:       "selected and expanded IDs differ and both survive",
 			next:       sessionInfosForLifecycleTest("a", "c", "b"),
-			request:    sessionLoadRequest{deletedID: "b", deletedIndex: 2, selectionRevision: 4},
+			request:    sessionLoadRequest{deletedIndex: 2, selectionRevision: 4},
 			selectedID: "a", selectionRevision: 4, expandedID: "c",
 			want: sessionReloadDecision{selectedIndex: 0, expandedSession: "c"},
 		},
 		{
 			name:       "deleted middle selects successor",
 			next:       sessionInfosForLifecycleTest("a", "c"),
-			request:    sessionLoadRequest{deletedID: "b", deletedIndex: 1, selectionRevision: 4},
+			request:    sessionLoadRequest{deletedIndex: 1, selectionRevision: 4},
 			selectedID: "b", selectionRevision: 4, expandedID: "b",
 			want: sessionReloadDecision{selectedIndex: 1},
 		},
 		{
 			name:       "deleted last selects previous",
 			next:       sessionInfosForLifecycleTest("a", "b"),
-			request:    sessionLoadRequest{deletedID: "c", deletedIndex: 2, selectionRevision: 4},
+			request:    sessionLoadRequest{deletedIndex: 2, selectionRevision: 4},
 			selectedID: "c", selectionRevision: 4,
 			want: sessionReloadDecision{selectedIndex: 1},
 		},
 		{
 			name:       "deleted only session clears selection and expansion",
-			request:    sessionLoadRequest{deletedID: "a", deletedIndex: 0, selectionRevision: 4},
+			request:    sessionLoadRequest{deletedIndex: 0, selectionRevision: 4},
 			selectedID: "a", selectionRevision: 4, expandedID: "a",
 			want: sessionReloadDecision{selectedIndex: -1},
 		},
 		{
 			name:       "selection moved during deletion is preserved",
 			next:       sessionInfosForLifecycleTest("a", "c"),
-			request:    sessionLoadRequest{deletedID: "b", deletedIndex: 1, selectionRevision: 4},
+			request:    sessionLoadRequest{deletedIndex: 1, selectionRevision: 4},
 			selectedID: "c", selectionRevision: 5, expandedID: "a",
 			want: sessionReloadDecision{selectedIndex: 1, expandedSession: "a"},
 		},
 		{
+			name:          "deletion from an earlier opening keeps the new selection",
+			next:          sessionInfosForLifecycleTest("a", "c", "d"),
+			request:       sessionLoadRequest{deletedIndex: 0, selectionRevision: 4},
+			selectedIndex: 3, selectedID: "d", selectionRevision: 6,
+			want: sessionReloadDecision{selectedIndex: 2},
+		},
+		{
+			name:          "deletion from an earlier opening before the first list arrives",
+			next:          sessionInfosForLifecycleTest("a", "c"),
+			request:       sessionLoadRequest{deletedIndex: 1, selectionRevision: 4},
+			selectedIndex: -1, selectionRevision: 6,
+			want: sessionReloadDecision{selectedIndex: 0},
+		},
+		{
 			name:       "deleted expansion is cleared without changing selected session",
 			next:       sessionInfosForLifecycleTest("a", "c"),
-			request:    sessionLoadRequest{deletedID: "b", deletedIndex: 1, selectionRevision: 4},
+			request:    sessionLoadRequest{deletedIndex: 1, selectionRevision: 4},
 			selectedID: "a", selectionRevision: 4, expandedID: "b",
 			want: sessionReloadDecision{selectedIndex: 0},
 		},
@@ -135,6 +152,32 @@ func TestRestoreExpandedSessionDoesNotChangeSelection(t *testing.T) {
 	sm.restoreExpandedSession("expanded")
 	assert.Equal(t, 0, sm.selectedIndex)
 	assert.Empty(t, sm.expandedSession, "restoring widgets must not create expansion state")
+}
+
+func TestSessionManagerCancelsObsoleteLoads(t *testing.T) {
+	started := make(chan struct{})
+	stopped := make(chan error)
+	repo := repomocks.NewMockSessionRepository(t)
+	repo.EXPECT().GetRecent(mock.Anything, mock.Anything).RunAndReturn(
+		func(ctx context.Context, _ int) ([]*entity.Session, error) {
+			started <- struct{}{}
+			<-ctx.Done()
+			stopped <- ctx.Err()
+			return nil, ctx.Err()
+		})
+	sm := &SessionManager{
+		ctx:            t.Context(),
+		visible:        true,
+		listSessionsUC: usecase.NewListSessionsUseCase(repo, repomocks.NewMockSessionStateRepository(t)),
+	}
+
+	sm.startSessionLoad(sessionLoadRequest{fresh: true})
+	<-started
+	sm.startSessionLoad(sessionLoadRequest{fresh: true})
+	require.ErrorIs(t, <-stopped, context.Canceled, "a newer load stops the previous one")
+	<-started
+	sm.Destroy()
+	require.ErrorIs(t, <-stopped, context.Canceled, "destroying the modal stops its load")
 }
 
 func TestSessionManagerDestroyIdempotentWithoutWidgets(t *testing.T) {
