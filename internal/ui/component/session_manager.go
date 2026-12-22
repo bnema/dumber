@@ -648,7 +648,7 @@ func (sm *SessionManager) populateList() {
 	for _, entry := range entries {
 		if entry.SessionIndex < 0 {
 			if divider := sm.createDividerRow(entry.Header); divider != nil {
-				sm.listBox.Append(&divider.Widget)
+				appendOwnedRow(sm.listBox, divider)
 				sm.mu.Lock()
 				sm.listRowToSession = append(sm.listRowToSession, -1)
 				sm.mu.Unlock()
@@ -673,7 +673,7 @@ func (sm *SessionManager) appendSessionRow(index int, info entity.SessionInfo) {
 	if refs == nil {
 		return
 	}
-	sm.listBox.Append(&refs.row.Widget)
+	appendOwnedRow(sm.listBox, refs.row)
 	listRowIdx := listBoxRowIndex(refs.row)
 	sm.mu.Lock()
 	defer sm.mu.Unlock()
@@ -695,7 +695,7 @@ func (sm *SessionManager) selectBySessionIndex(sessionIdx int) {
 	if listRow < 0 || sm.listBox == nil {
 		return
 	}
-	row := sm.listBox.GetRowAtIndex(listRow)
+	row := borrowedRowAt(sm.listBox, listRow)
 	if row == nil {
 		return
 	}
@@ -767,11 +767,12 @@ func (sm *SessionManager) createDividerRow(text string) *gtk.ListBoxRow {
 	row.SetActivatable(false)
 	label := gtk.NewLabel(&text)
 	if label == nil {
+		row.Unref()
 		return nil
 	}
 	label.AddCssClass("session-divider")
 	label.SetHalign(gtk.AlignStartValue)
-	row.SetChild(&label.Widget)
+	setOwnedRowChild(row, &label.Widget)
 	return row
 }
 
@@ -798,33 +799,44 @@ func (sm *SessionManager) createSessionRow(info entity.SessionInfo) *sessionRowR
 		return nil
 	}
 	row.AddCssClass("session-manager-row-wrapper")
+	// Each box joins its parent at once, so releasing row releases them all.
 	container := gtk.NewBox(gtk.OrientationVerticalValue, 0)
-	summary := gtk.NewBox(gtk.OrientationHorizontalValue, sessionRowBoxSpacing)
-	details := gtk.NewBox(gtk.OrientationVerticalValue, 0)
-	if container == nil || summary == nil || details == nil {
+	if container == nil {
+		row.Unref()
 		return nil
 	}
+	setOwnedRowChild(row, &container.Widget)
+	summary := gtk.NewBox(gtk.OrientationHorizontalValue, sessionRowBoxSpacing)
+	if summary == nil {
+		row.Unref()
+		return nil
+	}
+	appendOwned(container, &summary.Widget)
+	details := gtk.NewBox(gtk.OrientationVerticalValue, 0)
+	if details == nil {
+		row.Unref()
+		return nil
+	}
+	appendOwned(container, &details.Widget)
 	summary.AddCssClass("session-manager-row")
 	details.AddCssClass("session-details")
 	details.SetVisible(false)
 
 	if icon := sm.createPageIcon(model.ActiveURI); icon != nil {
 		icon.SetValign(gtk.AlignCenterValue)
-		summary.Append(&icon.Widget)
+		appendOwned(summary, &icon.Widget)
 	}
 
 	infoBox := gtk.NewBox(gtk.OrientationVerticalValue, 0)
 	if infoBox == nil {
+		row.Unref()
 		return nil
 	}
 	infoBox.SetHexpand(true)
 	infoBox.SetValign(gtk.AlignCenterValue)
 	appendSessionSummaryText(infoBox, model)
-	summary.Append(&infoBox.Widget)
+	appendOwned(summary, &infoBox.Widget)
 	appendSessionStatus(summary, model)
-	container.Append(&summary.Widget)
-	container.Append(&details.Widget)
-	row.SetChild(&container.Widget)
 	return &sessionRowRefs{row: row, details: details}
 }
 
@@ -838,11 +850,11 @@ func newSessionRowPresentation(info entity.SessionInfo) sessionRowModel {
 
 func appendSessionSummaryText(box *gtk.Box, model sessionRowModel) {
 	if label := newSessionEllipsizedLabel(model.Title, "session-title"); label != nil {
-		box.Append(&label.Widget)
+		appendOwned(box, &label.Widget)
 	}
 	if model.Subtitle != "" {
 		if label := newSessionEllipsizedLabel(model.Subtitle, "session-subtitle"); label != nil {
-			box.Append(&label.Widget)
+			appendOwned(box, &label.Widget)
 		}
 	}
 }
@@ -865,7 +877,7 @@ func appendSessionStatus(summary *gtk.Box, model sessionRowModel) {
 	}
 	label.SetValign(gtk.AlignCenterValue)
 	label.SetHalign(gtk.AlignEndValue)
-	summary.Append(&label.Widget)
+	appendOwned(summary, &label.Widget)
 }
 
 func newSessionEllipsizedLabel(text, class string) *gtk.Label {
@@ -889,7 +901,7 @@ func (sm *SessionManager) buildSessionDetails(details *gtk.Box, state *entity.Se
 				continue
 			}
 			if label := newSessionEllipsizedLabel(heading, "session-detail-heading"); label != nil {
-				details.Append(&label.Widget)
+				appendOwned(details, &label.Widget)
 			}
 		}
 		row := gtk.NewBox(gtk.OrientationHorizontalValue, sessionRowBoxSpacing)
@@ -898,10 +910,10 @@ func (sm *SessionManager) buildSessionDetails(details *gtk.Box, state *entity.Se
 		}
 		row.AddCssClass("session-detail-row")
 		if icon := sm.createPageIcon(page.URI); icon != nil {
-			row.Append(&icon.Widget)
+			appendOwned(row, &icon.Widget)
 		}
 		if title := newSessionEllipsizedLabel(page.Title, "session-detail-title"); title != nil {
-			row.Append(&title.Widget)
+			appendOwned(row, &title.Widget)
 		}
 		if page.Host != "" {
 			host := page.Host
@@ -909,10 +921,10 @@ func (sm *SessionManager) buildSessionDetails(details *gtk.Box, state *entity.Se
 				label.AddCssClass("session-detail-host")
 				label.SetHalign(gtk.AlignEndValue)
 				label.SetEllipsize(pango.EllipsizeEndValue)
-				row.Append(&label.Widget)
+				appendOwned(row, &label.Widget)
 			}
 		}
-		details.Append(&row.Widget)
+		appendOwned(details, &row.Widget)
 	}
 }
 
@@ -1250,5 +1262,9 @@ func (sm *SessionManager) Destroy() {
 	}
 	if outerBox != nil {
 		outerBox.Unparent()
+	}
+	// Release the rows. Not under sm.mu: the row-selected handler takes it.
+	if sm.listBox != nil {
+		sm.listBox.RemoveAll()
 	}
 }
