@@ -268,6 +268,14 @@ func (c *NavigationCoordinator) RecordHistory(ctx context.Context, paneID entity
 	c.historyRecorder.RecordHistory(ctx, string(paneID), url)
 }
 
+// NotePageReplayed reports a page loaded again without a new visit.
+func (c *NavigationCoordinator) NotePageReplayed(paneID entity.PaneID, url string) {
+	if c.historyRecorder == nil {
+		return
+	}
+	c.historyRecorder.NotePageReplayed(string(paneID), url)
+}
+
 // ClearPaneHistory clears per-pane navigation history deduplication state.
 func (c *NavigationCoordinator) ClearPaneHistory(paneID entity.PaneID) {
 	if c.historyRecorder == nil {

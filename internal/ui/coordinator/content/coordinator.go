@@ -63,6 +63,7 @@ type Coordinator struct {
 
 	// Callback when page is committed (for history recording)
 	onHistoryRecord func(ctx context.Context, paneID entity.PaneID, url string)
+	onPageReplayed  func(paneID entity.PaneID, url string)
 
 	// Callback when pane URI changes (for session snapshots)
 	onPaneURIUpdated func(paneID entity.PaneID, url string)
@@ -229,6 +230,12 @@ func (c *Coordinator) SetOnTitleUpdated(fn func(ctx context.Context, paneID enti
 // SetOnHistoryRecord sets the callback for recording history on page commit.
 func (c *Coordinator) SetOnHistoryRecord(fn func(ctx context.Context, paneID entity.PaneID, url string)) {
 	c.onHistoryRecord = fn
+}
+
+// SetOnPageReplayed sets the callback for the page a woken pane loads again. It
+// replaces the history record of that commit.
+func (c *Coordinator) SetOnPageReplayed(fn func(paneID entity.PaneID, url string)) {
+	c.onPageReplayed = fn
 }
 
 // SetOnPermissionActivity sets a callback for WebRTC permission activity changes.

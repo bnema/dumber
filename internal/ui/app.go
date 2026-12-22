@@ -3467,6 +3467,10 @@ func (a *App) initCoordinators(ctx context.Context) {
 		a.clearPageEditableFocusState(paneID)
 		a.navCoord.RecordHistory(ctx, paneID, url)
 	})
+	a.contentCoord.SetOnPageReplayed(func(paneID entity.PaneID, url string) {
+		a.clearPageEditableFocusState(paneID)
+		a.navCoord.NotePageReplayed(paneID, url)
+	})
 
 	// Wire window title updates when active pane's title changes
 	a.contentCoord.SetOnWindowTitleChanged(func(paneID entity.PaneID, title string) {

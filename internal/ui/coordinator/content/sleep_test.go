@@ -126,10 +126,11 @@ func TestSleepWorkspaceLoadCommitAfterWake(t *testing.T) {
 		name       string
 		commits    []string
 		wantRecord []string
+		wantReplay []string
 	}{
-		{name: "same URI first commit suppressed and second recorded", commits: []string{sleptURI, sleptURI}, wantRecord: []string{sleptURI}},
+		{name: "same URI first commit suppressed and second recorded", commits: []string{sleptURI, sleptURI}, wantRecord: []string{sleptURI}, wantReplay: []string{sleptURI}},
 		{name: "different URI recorded", commits: []string{"https://example.com/redirected"}, wantRecord: []string{"https://example.com/redirected"}},
-		{name: "intermediate about blank does not consume entry", commits: []string{aboutBlankURI, sleptURI, sleptURI}, wantRecord: []string{sleptURI}},
+		{name: "intermediate about blank does not consume entry", commits: []string{aboutBlankURI, sleptURI, sleptURI}, wantRecord: []string{sleptURI}, wantReplay: []string{sleptURI}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -147,6 +148,8 @@ func TestSleepWorkspaceLoadCommitAfterWake(t *testing.T) {
 			coordinator.SetOnHistoryRecord(func(_ context.Context, _ entity.PaneID, uri string) {
 				recorded = append(recorded, uri)
 			})
+			var replayed []string
+			coordinator.SetOnPageReplayed(func(_ entity.PaneID, uri string) { replayed = append(replayed, uri) })
 			identity, ok := identityForWebView(wv)
 			require.True(t, ok)
 
@@ -164,6 +167,7 @@ func TestSleepWorkspaceLoadCommitAfterWake(t *testing.T) {
 			}
 
 			assert.Equal(t, tt.wantRecord, recorded)
+			assert.Equal(t, tt.wantReplay, replayed)
 		})
 	}
 }

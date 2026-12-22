@@ -129,6 +129,9 @@ func (c *Coordinator) recordHistory(ctx context.Context, paneID entity.PaneID, u
 	}
 	c.sleepMu.Unlock()
 	if tracked && hasWebView && uri == sleptURI {
+		if c.onPageReplayed != nil {
+			c.onPageReplayed(paneID, uri)
+		}
 		return
 	}
 	if c.onHistoryRecord != nil {
