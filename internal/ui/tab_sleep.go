@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 
+	"bnema.dev/dumber/internal/application/port"
 	"bnema.dev/dumber/internal/application/usecase"
 	"bnema.dev/dumber/internal/domain/entity"
 	"bnema.dev/dumber/internal/logging"
@@ -39,7 +40,6 @@ func (a *App) checkTabSleep(ctx context.Context) {
 		if wsView == nil {
 			continue
 		}
-		a.endVimPageInteractionForTab(ctx, id)
 		a.contentCoord.SleepWorkspace(ctx, tab.Workspace, wsView)
 		logging.FromContext(ctx).Debug().Str("tab_id", string(id)).Msg("tab put to sleep")
 	}
@@ -69,7 +69,7 @@ func (a *App) tabSleepCandidates() []appTabSleepCandidate {
 					uris = append(uris, pane.URI)
 				}
 			}
-			blocked := a.contentCoord.WorkspaceSleepBlocker(tab.Workspace) != "" || a.tabHasFloatingSession(tab.ID)
+			blocked := a.contentCoord.WorkspaceSleepBlocker(tab.Workspace) != port.SleepBlockerNone || a.tabHasFloatingSession(tab.ID)
 			all = append(all, appTabSleepCandidate{
 				tab: tab,
 				candidate: usecase.TabSleepCandidate{
@@ -90,13 +90,6 @@ func (a *App) tabHasFloatingSession(tabID entity.TabID) bool {
 		return true
 	}
 	return false
-}
-
-func (a *App) endVimPageInteractionForTab(ctx context.Context, tabID entity.TabID) {
-	bw := a.browserWindowForTab(tabID)
-	if bw != nil && bw.vimPageInteractionWebView != nil {
-		a.endVimPageInteraction(ctx, bw, a.vimModeActiveForBrowserWindow(bw))
-	}
 }
 
 // wakeTab recreates a sleeping tab's WebViews before its content is shown.
@@ -127,7 +120,7 @@ func (a *App) noteTabShown(ctx context.Context, tabID entity.TabID) {
 }
 
 func (a *App) syncTabSleepTimer(ctx context.Context) {
-	if a == nil {
+	if a == nil || a.shutdownStarted.Load() {
 		return
 	}
 	cfg := a.runtimeConfigSnapshot().UI.TabSleep

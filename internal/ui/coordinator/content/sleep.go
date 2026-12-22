@@ -26,6 +26,9 @@ func (c *Coordinator) SleepWorkspace(ctx context.Context, ws *entity.Workspace, 
 		if err := wsView.SetWebViewWidget(pane.ID, nil); err != nil {
 			logging.FromContext(ctx).Warn().Err(err).Str("pane_id", string(pane.ID)).Msg("failed to detach sleeping pane widget")
 		}
+		if lifecycle, ok := wv.(port.PopupLifecycleCapable); ok {
+			lifecycle.SetOnClose(nil) // It would close the tab of an adopted popup.
+		}
 		c.ReleaseWebView(ctx, pane.ID)
 		// ReleaseWebView clears title tracking for a close; sleeping is not a close.
 		c.titleMu.Lock()
@@ -90,6 +93,12 @@ func popupManagerHasPendingForPane(pm *popupManager, paneID entity.PaneID) bool 
 		}
 	}
 	return false
+}
+
+// CountWakeAsVisit makes the next page of a woken pane count as a visit: the user asked
+// for it, unlike the page that a wake loads again.
+func (c *Coordinator) CountWakeAsVisit(paneID entity.PaneID) {
+	c.forgetSleepingPane(paneID)
 }
 
 func (c *Coordinator) forgetSleepingPane(paneID entity.PaneID) {

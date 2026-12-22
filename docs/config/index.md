@@ -729,7 +729,7 @@ max_exited_session_age_days = 7   # Delete sessions older than 7 days on startup
 
 ## Tab Sleep
 
-Tab sleeping applies to the CEF engine only and is off by default. When enabled, a sleeping tab reloads when shown. A tab never sleeps while it plays audio, uses the microphone or camera, holds a modified form, downloads a file, or is linked to a popup; the delay starts again when that ends. `keep_recent` protects that many most recently used hidden tabs; visible tabs stay awake separately and do not count toward the limit. Each `never_sleep` host also covers its subdomains.
+Tab sleeping applies to the CEF engine only and is off by default. When enabled, a sleeping tab reloads when shown. A tab never sleeps while it plays audio, uses the microphone or camera, holds a modified form, downloads a file, is linked to a popup, or has a floating pane, and as long as its state is not known; the delay starts again when that ends. `keep_recent` protects that many most recently used hidden tabs; visible tabs stay awake separately and do not count toward the limit. Each `never_sleep` host also covers its subdomains.
 
 | Key | Type | Default | Valid Values | Description |
 |-----|------|---------|--------------|-------------|

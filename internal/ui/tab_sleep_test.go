@@ -204,20 +204,19 @@ func TestAppCheckTabSleepHonorsBlockersAndFloatingSessions(t *testing.T) {
 	})
 }
 
-func TestAppCheckTabSleepEndsHiddenVimPageInteraction(t *testing.T) {
-	ctx := context.Background()
+func TestAppCheckTabSleepKeepsVisibleVimPageInteraction(t *testing.T) {
 	h := newAppTabSleepHarness(t, "visible", "hidden")
 	h.window.keyboardHandler = newKeyboardHandlerInVimMode(t)
 	h.window.keyboardHandler.SetPageKeyCapture(func(string) {})
-	h.window.vimPageInteractionWebView = h.webviews["hidden"]
+	h.window.vimPageInteractionWebView = h.webviews["visible"]
 	h.makeOld("hidden")
 	h.pool.EXPECT().Release(mock.Anything).Once()
 
-	h.app.checkTabSleep(ctx)
+	h.app.checkTabSleep(context.Background())
 
-	assert.Nil(t, h.window.vimPageInteractionWebView)
-	assert.False(t, h.window.keyboardHandler.PageKeyCaptureActive())
 	assert.True(t, h.app.contentCoord.WorkspaceAsleep(h.workspace("hidden")))
+	assert.Same(t, h.webviews["visible"], h.window.vimPageInteractionWebView)
+	assert.True(t, h.window.keyboardHandler.PageKeyCaptureActive())
 }
 
 func TestAppCheckTabSleepSessionSnapshotKeepsURIAndTitle(t *testing.T) {
@@ -363,6 +362,9 @@ func TestAppTabSleepTimerFollowsConfig(t *testing.T) {
 	assert.Equal(t, 2, starts, "timer restarts when re-enabled")
 	h.app.stopTabSleepTimer()
 	assert.Equal(t, 2, stops, "shutdown uses the same stop helper")
+	h.app.shutdownStarted.Store(true)
+	h.app.syncTabSleepTimer(ctx)
+	assert.Equal(t, 2, starts, "a late config change must not restart it")
 }
 
 func TestAppTabSleepEnabledLateStartsDelay(t *testing.T) {

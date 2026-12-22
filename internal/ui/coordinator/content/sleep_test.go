@@ -97,6 +97,49 @@ func TestSleepWorkspace_ReleasesLiveWebViewsAndPreservesPanes(t *testing.T) {
 	coordinator.sleepMu.RUnlock()
 }
 
+type sleepPopupWebView struct {
+	*mocks.MockWebView
+	*mocks.MockPopupLifecycleCapable
+}
+
+func TestSleepWorkspace_ClearsPopupCloseHook(t *testing.T) {
+	ctx := context.Background()
+	pane := entity.NewPane("popup")
+	workspace := entity.NewWorkspace("workspace-1", pane)
+	fixture := newSleepPaneView(t, ctx, layoutmocks.NewMockWidgetFactory(t), pane.ID, layoutmocks.NewMockWidget(t))
+	fixture.overlay.EXPECT().SetChild(nil).Once()
+	wsView := &component.WorkspaceView{}
+	wsView.SetPaneViewsForTest(map[entity.PaneID]*component.PaneView{pane.ID: fixture.view})
+
+	base := sleepTestWebView(t, 101, 1)
+	base.EXPECT().IsDestroyed().Return(false).Once()
+	wv := &sleepPopupWebView{MockWebView: base, MockPopupLifecycleCapable: mocks.NewMockPopupLifecycleCapable(t)}
+	cleared := wv.MockPopupLifecycleCapable.EXPECT().SetOnClose(mock.MatchedBy(func(fn func()) bool { return fn == nil })).Once()
+	pool := mocks.NewMockWebViewPool(t)
+	pool.EXPECT().Release(wv).Once().NotBefore(cleared)
+	coordinator := newSleepTestCoordinator()
+	coordinator.pool = pool
+	coordinator.setWebViewLocked(pane.ID, wv)
+
+	coordinator.SleepWorkspace(ctx, workspace, wsView)
+
+	assert.True(t, coordinator.WorkspaceAsleep(workspace))
+}
+
+func TestSleepWorkspace_CountWakeAsVisitRecordsTheSamePage(t *testing.T) {
+	const uri = "https://example.com/"
+	coordinator := newSleepTestCoordinator()
+	coordinator.setWebViewLocked("pane-1", sleepTestWebView(t, 101, 1))
+	coordinator.sleepingPanes["pane-1"] = uri
+	var recorded []string
+	coordinator.SetOnHistoryRecord(func(_ context.Context, _ entity.PaneID, uri string) { recorded = append(recorded, uri) })
+
+	coordinator.CountWakeAsVisit("pane-1")
+	coordinator.recordHistory(context.Background(), "pane-1", uri)
+
+	assert.Equal(t, []string{uri}, recorded)
+}
+
 func TestSleepWorkspace_EnsureWebViewMakesPaneAwake(t *testing.T) {
 	pane := entity.NewPane("pane-1")
 	workspace := entity.NewWorkspace("workspace-1", pane)
