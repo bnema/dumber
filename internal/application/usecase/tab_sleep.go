@@ -22,6 +22,9 @@ type TabSleepCandidate struct {
 type TabSleepUseCase struct {
 	now      func() time.Time
 	lastUsed map[entity.TabID]time.Time
+	// lastBlocked restarts the delay when a blocker ends: a playlist must not stop in
+	// the silence between two songs.
+	lastBlocked map[entity.TabID]time.Time
 }
 
 // NewTabSleepUseCase creates a tab-sleep policy. A nil clock means time.Now.
@@ -30,8 +33,9 @@ func NewTabSleepUseCase(now func() time.Time) *TabSleepUseCase {
 		now = time.Now
 	}
 	return &TabSleepUseCase{
-		now:      now,
-		lastUsed: make(map[entity.TabID]time.Time),
+		now:         now,
+		lastUsed:    make(map[entity.TabID]time.Time),
+		lastBlocked: make(map[entity.TabID]time.Time),
 	}
 }
 
@@ -45,6 +49,7 @@ func (uc *TabSleepUseCase) TabUsed(id entity.TabID) {
 func (uc *TabSleepUseCase) Due(cfg entity.TabSleepConfig, tabs []TabSleepCandidate) []entity.TabID {
 	if !cfg.Enabled {
 		clear(uc.lastUsed)
+		clear(uc.lastBlocked)
 		return nil
 	}
 
@@ -57,6 +62,9 @@ func (uc *TabSleepUseCase) Due(cfg entity.TabSleepConfig, tabs []TabSleepCandida
 		if tab.Visible || !seen {
 			uc.lastUsed[tab.ID] = now
 		}
+		if tab.Blocked {
+			uc.lastBlocked[tab.ID] = now
+		}
 		if !tab.Visible {
 			hidden = append(hidden, i)
 		}
@@ -64,6 +72,7 @@ func (uc *TabSleepUseCase) Due(cfg entity.TabSleepConfig, tabs []TabSleepCandida
 	for id := range uc.lastUsed {
 		if _, ok := present[id]; !ok {
 			delete(uc.lastUsed, id)
+			delete(uc.lastBlocked, id)
 		}
 	}
 
@@ -85,7 +94,7 @@ func (uc *TabSleepUseCase) Due(cfg entity.TabSleepConfig, tabs []TabSleepCandida
 		if _, ok := protected[tab.ID]; ok {
 			continue
 		}
-		if now.Sub(uc.lastUsed[tab.ID]) < delay {
+		if now.Sub(uc.lastUsed[tab.ID]) < delay || now.Sub(uc.lastBlocked[tab.ID]) < delay {
 			continue
 		}
 		if tabSleepURIExempt(tab.URIs, cfg.NeverSleep) {

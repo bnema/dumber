@@ -226,3 +226,17 @@ func TestNewTabSleepUseCaseNilClock(t *testing.T) {
 	uc.TabUsed("tab")
 	require.False(t, uc.lastUsed["tab"].IsZero())
 }
+
+func TestTabSleepUseCase_DelayRestartsWhenBlockerEnds(t *testing.T) {
+	now := time.Date(2026, time.January, 2, 12, 0, 0, 0, time.UTC)
+	uc := NewTabSleepUseCase(func() time.Time { return now })
+	cfg := entity.TabSleepConfig{Enabled: true, DelayMinutes: 30}
+	uc.TabUsed("music")
+
+	now = now.Add(2 * time.Hour)
+	require.Empty(t, uc.Due(cfg, []TabSleepCandidate{{ID: "music", Blocked: true}}))
+	now = now.Add(29 * time.Minute)
+	require.Empty(t, uc.Due(cfg, []TabSleepCandidate{{ID: "music"}}), "silence between two songs")
+	now = now.Add(time.Minute)
+	require.Equal(t, []entity.TabID{"music"}, uc.Due(cfg, []TabSleepCandidate{{ID: "music"}}))
+}
