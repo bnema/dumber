@@ -143,8 +143,7 @@ func (p *PaneSnapshot) DisplayHost() string {
 	if err != nil || parsed.Host == "" {
 		return ""
 	}
-	scheme := strings.ToLower(parsed.Scheme)
-	if scheme != "http" && scheme != "https" {
+	if parsed.Scheme != "http" && parsed.Scheme != "https" {
 		return ""
 	}
 	return domainurl.DisplayDomain(parsed.Hostname())

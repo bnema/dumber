@@ -141,11 +141,8 @@ type sessionLayoutGeometry struct {
 }
 
 // sessionLayoutSettled reports whether expansion layout has stopped changing.
-// The frame limit is a fallback for content that never reaches stable geometry.
-func sessionLayoutSettled(previous, current sessionLayoutGeometry, frame, maxFrames int) bool {
-	if frame >= maxFrames {
-		return true
-	}
+// The caller bounds the number of frames for content that never settles.
+func sessionLayoutSettled(previous, current sessionLayoutGeometry, frame int) bool {
 	if current.rowHeight <= 0 || current.upper <= 0 || current.pageSize <= 0 {
 		return false
 	}

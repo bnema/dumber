@@ -62,7 +62,7 @@ type SessionManager struct {
 	loadGeneration    uint64
 	cancelLoad        context.CancelFunc // stops the running load, if any
 	selectionRevision uint64
-	lifecycleVersion  uint64
+	openingCount      uint64 // identifies the current opening of the modal
 	sessions          []entity.SessionInfo
 	selectedIndex     int
 	expandedSession   entity.SessionID
@@ -72,13 +72,10 @@ type SessionManager struct {
 	populatingList    bool
 
 	// GTK-main-thread only: one pending post-layout scroll callback.
-	scrollTickID            uint
-	scrollTickCallback      *gtk.TickCallback
-	scrollFrameCount        int
-	scrollLastHeight        int
-	scrollLastNaturalHeight int
-	scrollLastUpper         float64
-	scrollLastPageSize      float64
+	scrollTickID       uint
+	scrollTickCallback *gtk.TickCallback
+	scrollFrameCount   int
+	scrollLast         sessionLayoutGeometry // sampled on the previous frame
 
 	listSessionsUC  *usecase.ListSessionsUseCase
 	deleteSessionUC *usecase.DeleteSessionUseCase
@@ -190,7 +187,7 @@ func (sm *SessionManager) Show(ctx context.Context) {
 	}
 	sm.visible = true
 	sm.resetAppliedListHeightLocked()
-	sm.lifecycleVersion++
+	sm.openingCount++
 	sm.sessions = nil
 	sm.selectedIndex = -1
 	sm.expandedSession = ""
@@ -214,7 +211,6 @@ func (sm *SessionManager) Hide(ctx context.Context) {
 	wasVisible := sm.visible
 	sm.visible = false
 	sm.invalidateLoadLocked()
-	sm.lifecycleVersion++
 	sm.clearSessionListLocked()
 	sm.resetAppliedListHeightLocked()
 	sm.mu.Unlock()
@@ -664,21 +660,7 @@ func (sm *SessionManager) populateList() {
 			continue
 		}
 
-		i := entry.SessionIndex
-		info := sessions[i]
-		refs := sm.createSessionRow(info)
-		if refs == nil {
-			continue
-		}
-		sm.listBox.Append(&refs.row.Widget)
-		listRowIdx := listBoxRowIndex(refs.row)
-		sm.mu.Lock()
-		sm.sessionToListRow[i] = listRowIdx
-		sm.listRowToSession = append(sm.listRowToSession, i)
-		if info.Session != nil {
-			sm.sessionRows[info.Session.ID] = refs
-		}
-		sm.mu.Unlock()
+		sm.appendSessionRow(entry.SessionIndex, sessions[entry.SessionIndex])
 	}
 	// Keep populatingList set through SelectRow so programmatic restoration is
 	// not recorded as a user selection change.
@@ -687,6 +669,23 @@ func (sm *SessionManager) populateList() {
 	sm.populatingList = false
 	sm.mu.Unlock()
 	sm.resizeForContent()
+}
+
+// appendSessionRow adds one session to the list and records where its row is.
+func (sm *SessionManager) appendSessionRow(index int, info entity.SessionInfo) {
+	refs := sm.createSessionRow(info)
+	if refs == nil {
+		return
+	}
+	sm.listBox.Append(&refs.row.Widget)
+	listRowIdx := listBoxRowIndex(refs.row)
+	sm.mu.Lock()
+	defer sm.mu.Unlock()
+	sm.sessionToListRow[index] = listRowIdx
+	sm.listRowToSession = append(sm.listRowToSession, index)
+	if info.Session != nil {
+		sm.sessionRows[info.Session.ID] = refs
+	}
 }
 
 func (sm *SessionManager) selectBySessionIndex(sessionIdx int) {
@@ -1056,11 +1055,7 @@ func (sm *SessionManager) keepRowVisibleAfterLayout(sessionID entity.SessionID, 
 		return
 	}
 	sm.cancelScrollTick()
-	sm.scrollFrameCount = 0
-	sm.scrollLastHeight = 0
-	sm.scrollLastNaturalHeight = 0
-	sm.scrollLastUpper = 0
-	sm.scrollLastPageSize = 0
+	sm.scrollLast = sessionLayoutGeometry{}
 	callback := new(gtk.TickCallback)
 	*callback = func(_, _, _ uintptr) bool {
 		keepRunning := sm.correctRowAfterLayout(sessionID, row)
@@ -1106,19 +1101,10 @@ func (sm *SessionManager) correctRowAfterLayout(sessionID entity.SessionID, row 
 		upper:         adjustment.GetUpper(),
 		pageSize:      adjustment.GetPageSize(),
 	}
-	previous := sessionLayoutGeometry{
-		rowHeight:     sm.scrollLastHeight,
-		naturalHeight: sm.scrollLastNaturalHeight,
-		upper:         sm.scrollLastUpper,
-		pageSize:      sm.scrollLastPageSize,
-	}
 	sm.scrollFrameCount++
 	frameLimitReached := sm.scrollFrameCount >= sessionLayoutMaxFrameCount
-	settled := sessionLayoutSettled(previous, current, sm.scrollFrameCount, sessionLayoutMaxFrameCount)
-	sm.scrollLastHeight = current.rowHeight
-	sm.scrollLastNaturalHeight = current.naturalHeight
-	sm.scrollLastUpper = current.upper
-	sm.scrollLastPageSize = current.pageSize
+	settled := sessionLayoutSettled(sm.scrollLast, current, sm.scrollFrameCount)
+	sm.scrollLast = current
 	if !settled && !frameLimitReached {
 		return true
 	}
@@ -1195,6 +1181,11 @@ func (sm *SessionManager) deleteSelected() {
 		return
 	}
 	info := sm.sessions[sm.selectedIndex]
+	request := sessionLoadRequest{
+		deletedIndex:      sm.selectedIndex,
+		selectionRevision: sm.selectionRevision,
+	}
+	opening := sm.openingCount
 	sm.mu.RUnlock()
 	log := logging.FromContext(sm.ctx)
 	if info.IsCurrent || info.IsActive {
@@ -1210,47 +1201,45 @@ func (sm *SessionManager) deleteSelected() {
 	}
 	sessionID := info.Session.ID
 	log.Info().Str("session_id", string(sessionID)).Msg("deleting session")
-	sm.mu.RLock()
-	request := sessionLoadRequest{
-		deletedIndex:      sm.selectedIndex,
-		selectionRevision: sm.selectionRevision,
-	}
-	lifecycleVersion := sm.lifecycleVersion
-	deleteUC := sm.deleteSessionUC
-	sm.mu.RUnlock()
 	go func() {
-		err := deleteUC.Execute(sm.ctx, usecase.DeleteSessionInput{
+		err := sm.deleteSessionUC.Execute(sm.ctx, usecase.DeleteSessionInput{
 			SessionID:        sessionID,
 			CurrentSessionID: sm.currentSessionID(),
 		})
 		cb := glib.SourceFunc(func(_ uintptr) bool {
-			sm.mu.RLock()
-			sameOpening := sm.visible && !sm.destroyed && sm.lifecycleVersion == lifecycleVersion
-			sm.mu.RUnlock()
-			if err != nil {
-				log.Error().Err(err).Msg("failed to delete session")
-				if sameOpening && sm.onToast != nil {
-					sm.onToast(sm.ctx, "Failed to delete session", ToastError)
-				}
-				return false
-			}
-			if sameOpening && sm.onToast != nil {
-				sm.onToast(sm.ctx, "Session deleted", ToastSuccess)
-			}
-			// Reload even if the modal was reopened meanwhile: its list may have
-			// been read before the deletion. It is a no-op while hidden, and the
-			// outdated selection revision keeps the new opening's selection.
-			// startSessionLoad takes the next generation here on the GTK thread;
-			// the database query itself runs in a new goroutine.
-			sm.startSessionLoad(request)
+			sm.finishDelete(err, request, opening)
 			return false
 		})
 		glib.IdleAdd(&cb, 0)
 	}()
 }
 
+// finishDelete reports a deletion and refreshes the list, on the GTK thread.
+// Only the opening that started the deletion shows its result.
+func (sm *SessionManager) finishDelete(err error, request sessionLoadRequest, opening uint64) {
+	sm.mu.RLock()
+	sameOpening := sm.visible && !sm.destroyed && sm.openingCount == opening
+	sm.mu.RUnlock()
+	message, level := "Session deleted", ToastSuccess
+	if err != nil {
+		logging.FromContext(sm.ctx).Error().Err(err).Msg("failed to delete session")
+		message, level = "Failed to delete session", ToastError
+	}
+	if sameOpening && sm.onToast != nil {
+		sm.onToast(sm.ctx, message, level)
+	}
+	if err != nil {
+		return
+	}
+	// Reload even if the modal was reopened meanwhile: its list may have been
+	// read before the deletion. This does nothing while hidden, and the outdated
+	// selection revision keeps the new opening's selection.
+	sm.startSessionLoad(request)
+}
+
 // Destroy cleans up session manager resources. It is safe to call repeatedly.
 func (sm *SessionManager) Destroy() {
+	sm.cancelScrollTick()
 	sm.mu.Lock()
 	if sm.destroyed {
 		sm.mu.Unlock()
@@ -1259,15 +1248,9 @@ func (sm *SessionManager) Destroy() {
 	sm.destroyed = true
 	sm.visible = false
 	sm.invalidateLoadLocked()
-	sm.lifecycleVersion++
 	sm.clearSessionListLocked()
 	sm.sessionRows = nil
 	sm.retainedCallbacks = nil
-	callback := sm.scrollTickCallback
-	tickID := sm.scrollTickID
-	sm.scrollTickCallback = nil
-	sm.scrollTickID = 0
-	listBox := sm.listBox
 	outerBox := sm.outerBox
 	sm.outerBox = nil
 	hostOverlay := sm.hostOverlay
@@ -1276,12 +1259,6 @@ func (sm *SessionManager) Destroy() {
 	if hostOverlay != nil && sm.positionHandlerID != 0 {
 		gobject.SignalHandlerDisconnect(gobject.ObjectNewFromInternalPtr(hostOverlay.GoPointer()), sm.positionHandlerID)
 		sm.positionHandlerID = 0
-	}
-	if callback != nil {
-		if tickID != 0 && listBox != nil {
-			listBox.RemoveTickCallback(tickID)
-		}
-		_ = glib.UnrefCallback(callback)
 	}
 	if outerBox != nil {
 		outerBox.Unparent()

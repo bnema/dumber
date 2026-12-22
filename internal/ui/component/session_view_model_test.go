@@ -3,6 +3,7 @@ package component
 import (
 	"testing"
 	"time"
+	_ "time/tzdata" // the timezone tests must not depend on the host
 
 	"bnema.dev/dumber/internal/domain/entity"
 	"github.com/stretchr/testify/assert"
@@ -219,11 +220,9 @@ func TestSessionLayoutSettled(t *testing.T) {
 		{name: "stale upper with unchanged row needs another frame", previous: sessionLayoutGeometry{rowHeight: 160, naturalHeight: 160, upper: 300, pageSize: 200}, current: expanded, frame: 2, want: false},
 		{name: "collapsed allocation does not match expanded natural height", previous: collapsed, current: sessionLayoutGeometry{rowHeight: 48, naturalHeight: 160, upper: 300, pageSize: 200}, frame: 3, want: false},
 		{name: "zero allocation is not settled", previous: collapsed, current: sessionLayoutGeometry{}, frame: 2, want: false},
-		{name: "frame limit reached", previous: collapsed, current: expanded, frame: sessionLayoutMaxFrameCount, want: true},
-		{name: "beyond frame limit cannot loop", previous: collapsed, current: expanded, frame: sessionLayoutMaxFrameCount + 1, want: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, sessionLayoutSettled(tt.previous, tt.current, tt.frame, sessionLayoutMaxFrameCount))
+			assert.Equal(t, tt.want, sessionLayoutSettled(tt.previous, tt.current, tt.frame))
 		})
 	}
 }

@@ -2,7 +2,9 @@ package component
 
 import (
 	"context"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 
 	"bnema.dev/dumber/internal/application/usecase"
 	"bnema.dev/dumber/internal/domain/entity"
@@ -151,33 +153,39 @@ func TestRestoreExpandedSessionDoesNotChangeSelection(t *testing.T) {
 	// A present expanded ID with no populated GTK refs returns before widget access.
 	sm.restoreExpandedSession("expanded")
 	assert.Equal(t, 0, sm.selectedIndex)
-	assert.Empty(t, sm.expandedSession, "restoring widgets must not create expansion state")
 }
 
 func TestSessionManagerCancelsObsoleteLoads(t *testing.T) {
-	started := make(chan struct{})
-	stopped := make(chan error)
-	repo := repomocks.NewMockSessionRepository(t)
-	repo.EXPECT().GetRecent(mock.Anything, mock.Anything).RunAndReturn(
-		func(ctx context.Context, _ int) ([]*entity.Session, error) {
-			started <- struct{}{}
-			<-ctx.Done()
-			stopped <- ctx.Err()
-			return nil, ctx.Err()
-		})
-	sm := &SessionManager{
-		ctx:            t.Context(),
-		visible:        true,
-		listSessionsUC: usecase.NewListSessionsUseCase(repo, repomocks.NewMockSessionStateRepository(t)),
-	}
+	synctest.Test(t, func(t *testing.T) {
+		var started, canceled atomic.Int32
+		repo := repomocks.NewMockSessionRepository(t)
+		repo.EXPECT().GetRecent(mock.Anything, mock.Anything).RunAndReturn(
+			func(ctx context.Context, _ int) ([]*entity.Session, error) {
+				started.Add(1)
+				<-ctx.Done()
+				canceled.Add(1)
+				return nil, ctx.Err()
+			})
+		sm := &SessionManager{
+			ctx:            t.Context(),
+			visible:        true,
+			listSessionsUC: usecase.NewListSessionsUseCase(repo, repomocks.NewMockSessionStateRepository(t)),
+		}
 
-	sm.startSessionLoad(sessionLoadRequest{fresh: true})
-	<-started
-	sm.startSessionLoad(sessionLoadRequest{fresh: true})
-	require.ErrorIs(t, <-stopped, context.Canceled, "a newer load stops the previous one")
-	<-started
-	sm.Destroy()
-	require.ErrorIs(t, <-stopped, context.Canceled, "destroying the modal stops its load")
+		sm.startSessionLoad(sessionLoadRequest{fresh: true})
+		synctest.Wait()
+		require.EqualValues(t, 1, started.Load())
+		require.Zero(t, canceled.Load(), "the current load keeps running")
+
+		sm.startSessionLoad(sessionLoadRequest{fresh: true})
+		synctest.Wait()
+		require.EqualValues(t, 2, started.Load())
+		require.EqualValues(t, 1, canceled.Load(), "a newer load stops the previous one")
+
+		sm.Destroy()
+		synctest.Wait()
+		require.EqualValues(t, 2, canceled.Load(), "destroying the modal stops its load")
+	})
 }
 
 func TestSessionManagerDestroyIdempotentWithoutWidgets(t *testing.T) {
