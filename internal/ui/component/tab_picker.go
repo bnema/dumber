@@ -141,6 +141,17 @@ func (tp *TabPicker) Hide(ctx context.Context) {
 	}
 }
 
+// Destroy releases the rows when the window goes away without a Hide. It is
+// safe to call repeatedly and does not report a close.
+func (tp *TabPicker) Destroy() {
+	tp.mu.Lock()
+	tp.visible = false
+	tp.mu.Unlock()
+	if tp.listBox != nil {
+		tp.listBox.RemoveAll()
+	}
+}
+
 func (tp *TabPicker) Toggle(ctx context.Context, items []TabPickerItem) {
 	if tp.IsVisible() {
 		tp.Hide(ctx)
@@ -324,6 +335,7 @@ func (tp *TabPicker) populateList() {
 		const rowSpacing = 8
 		hbox := gtk.NewBox(gtk.OrientationHorizontalValue, rowSpacing)
 		if hbox == nil {
+			row.Unref()
 			continue
 		}
 		hbox.SetHexpand(true)
@@ -338,15 +350,15 @@ func (tp *TabPicker) populateList() {
 			label.AddCssClass("tab-picker-row-title")
 			label.SetHalign(gtk.AlignStartValue)
 			label.SetHexpand(true)
-			hbox.Append(&label.Widget)
+			appendOwned(hbox, &label.Widget)
 		}
 
-		row.SetChild(&hbox.Widget)
-		p.Append(&row.Widget)
+		setOwnedRowChild(row, &hbox.Widget)
+		appendOwnedRow(p, row)
 	}
 
 	// select first row
-	if row := p.GetRowAtIndex(0); row != nil {
+	if row := borrowedRowAt(p, 0); row != nil {
 		p.SelectRow(row)
 	}
 }
@@ -411,7 +423,7 @@ func (tp *TabPicker) selectRelative(delta int) {
 	}
 	tp.selectedIndex = i
 	if tp.listBox != nil {
-		if row := tp.listBox.GetRowAtIndex(i); row != nil {
+		if row := borrowedRowAt(tp.listBox, i); row != nil {
 			tp.listBox.SelectRow(row)
 			row.GrabFocus()
 		}
@@ -434,7 +446,7 @@ func (tp *TabPicker) selectIndex(index int) {
 	}
 	tp.selectedIndex = index
 	if tp.listBox != nil {
-		if row := tp.listBox.GetRowAtIndex(index); row != nil {
+		if row := borrowedRowAt(tp.listBox, index); row != nil {
 			tp.listBox.SelectRow(row)
 			row.GrabFocus()
 		}
