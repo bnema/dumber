@@ -1276,8 +1276,6 @@ func generateSessionManagerCSS(p Palette) string {
 	box-shadow: none;
 }
 
-.session-exited { opacity: 0.7; }
-
 .session-title {
 	font-size: 0.875em;
 	font-weight: 500;
@@ -1309,10 +1307,36 @@ func generateSessionManagerCSS(p Palette) string {
 	background-color: alpha(var(--accent), 0.12);
 }
 
-/* Tab/pane count label */
-.session-count {
+/* Visited sites under the title */
+.session-subtitle {
 	font-size: 0.75em;
 	color: var(--muted);
+}
+
+/* Pages of the expanded session, aligned with the row title */
+.session-details {
+	padding: 0.25em 0.875em 0.5em 2.75em;
+}
+
+.session-detail-row {
+	padding: 0.1875em 0;
+}
+
+.session-detail-title {
+	font-size: 0.8125em;
+	color: var(--text);
+}
+
+.session-detail-host {
+	font-size: 0.75em;
+	color: var(--muted);
+}
+
+.session-detail-heading {
+	font-size: 0.6875em;
+	font-weight: 600;
+	color: var(--muted);
+	padding: 0.375em 0 0.125em 0;
 }
 
 /* Relative time label */
@@ -1322,16 +1346,15 @@ func generateSessionManagerCSS(p Palette) string {
 	/* Note: margin-left: auto not supported in GTK4 CSS, use SetHalign(End) in code */
 }
 
-/* Section divider for EXITED sessions */
+/* Day group heading */
 .session-divider {
 	font-size: 0.6875em;
 	font-weight: 600;
 	color: var(--muted);
 	text-transform: uppercase;
 	letter-spacing: 0.05em;
-	padding: 0.5em 0.75em 0.25em 0.75em;
+	padding: 0.75em 1.5em 0.25em 1.5em;
 	background-color: transparent;
-	border-bottom: 0.0625em solid var(--border);
 }
 
 /* Footer with keyboard shortcuts */
