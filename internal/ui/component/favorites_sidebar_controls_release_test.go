@@ -2,6 +2,7 @@ package component
 
 import (
 	"context"
+	"os"
 	"sync"
 	"testing"
 
@@ -14,9 +15,30 @@ import (
 	"bnema.dev/dumber/internal/ui/gtktest"
 )
 
+// runWindowTest runs fn with a sidebar in a real window that takes the focus.
+// It is opt-in, so that a plain go test never opens windows on the desktop in
+// use: run make test-gtk-windows on an isolated display.
+func runWindowTest(t *testing.T, fn func(h *controlsReleaseHarness)) {
+	t.Helper()
+	if os.Getenv("DUMBER_GTK_WINDOW_TESTS") != "1" {
+		t.Skip("opens real windows: set DUMBER_GTK_WINDOW_TESTS=1 on an isolated display")
+	}
+	gtktest.RunOnMain(t, func() {
+		h, done := newControlsReleaseHarness()
+		defer done()
+		// Focus is only reported in an active window.
+		if !assert.True(t, iterateUntil(h.window.IsActive), "the display must activate the test window") {
+			return
+		}
+		fn(h)
+	})
+}
+
 type controlsReleaseHarness struct {
 	fs *FavoritesSidebar
 	uc *fakeFavoritesSidebarUC
+
+	window *gtk.Window
 
 	mu   sync.Mutex
 	idle []glib.SourceFunc
@@ -24,8 +46,7 @@ type controlsReleaseHarness struct {
 
 // newControlsReleaseHarness builds a real sidebar in a window, so that controls
 // can hold the focus while they are removed. GTK main thread only.
-func newControlsReleaseHarness(t *testing.T) (*controlsReleaseHarness, func()) {
-	t.Helper()
+func newControlsReleaseHarness() (*controlsReleaseHarness, func()) {
 	tags := []*entity.Tag{{ID: 1, Name: "go"}, {ID: 2, Name: "web"}}
 	favorites := []*entity.Favorite{{ID: 1, URL: "https://go.dev", Title: "Go", Tags: []entity.Tag{*tags[0]}}}
 	h := &controlsReleaseHarness{uc: &fakeFavoritesSidebarUC{favorites: favorites, tags: tags}}
@@ -39,11 +60,10 @@ func newControlsReleaseHarness(t *testing.T) (*controlsReleaseHarness, func()) {
 	h.fs.rebuildDisplayRowsLocked()
 
 	window := gtk.NewWindow()
+	h.window = window
 	window.SetChild(h.fs.Widget())
 	h.fs.outerBox.SetVisible(true)
 	window.Present()
-	// Focus is only reported in an active window.
-	assert.True(t, iterateUntil(window.IsActive), "the window gets activated")
 	h.fs.renderTags()
 	h.fs.rebuildList()
 	return h, func() {
@@ -62,24 +82,19 @@ func (h *controlsReleaseHarness) runIdle() {
 	}
 }
 
-var (
-	deadlinePassed bool
-	// Shared: purego has a fixed number of callback slots.
-	passDeadline = glib.SourceFunc(func(uintptr) bool {
-		deadlinePassed = true
-		return false
-	})
-)
-
 // iterateUntil runs the main context until done reports true or a deadline
 // passes. GTK main thread only.
 func iterateUntil(done func() bool) bool {
-	deadlinePassed = false
-	id := glib.TimeoutAdd(2000, &passDeadline, 0)
-	for !done() && !deadlinePassed {
+	expired := false
+	expire := glib.SourceFunc(func(uintptr) bool {
+		expired = true
+		return false
+	})
+	id := glib.TimeoutAdd(2000, &expire, 0)
+	for !done() && !expired {
 		glib.MainContextDefault().Iteration(true)
 	}
-	if !deadlinePassed {
+	if !expired {
 		glib.SourceRemove(id)
 	}
 	return done()
@@ -123,9 +138,7 @@ func assertNoFormPointers(t *testing.T, fs *FavoritesSidebar) {
 }
 
 func TestGTKFavoritesSidebarReleasesTagFilters(t *testing.T) {
-	gtktest.RunOnMain(t, func() {
-		h, done := newControlsReleaseHarness(t)
-		defer done()
+	runWindowTest(t, func(h *controlsReleaseHarness) {
 		fs := h.fs
 
 		old := watchChildren(fs.tagBox)
@@ -144,28 +157,30 @@ func TestGTKFavoritesSidebarReleasesTagFilters(t *testing.T) {
 }
 
 func TestGTKFavoritesSidebarReleasesForm(t *testing.T) {
-	gtktest.RunOnMain(t, func() {
-		h, done := newControlsReleaseHarness(t)
-		defer done()
+	runWindowTest(t, func(h *controlsReleaseHarness) {
 		fs := h.fs
 
 		fs.beginAddForm()
 		old := watchChildren(fs.formBox)
 		fs.formURLEntry.GrabFocus()
 		assert.True(t, fs.inTextEditContext(), "the focused entry turns text input on")
-		staleSearch := fs.formTagSearch
-		staleSearch.Ref() // stands for a delayed search-changed still to come
 		assert.True(t, fs.cancelManagement())
 		assert.False(t, fs.inTextEditContext(), "text input ends with the removed entry")
 		assertNoFormPointers(t, fs)
-		assert.NotPanics(t, func() { gobject.SignalEmitByName(&staleSearch.Object, "search-changed") })
-		staleSearch.Unref()
 		assertReleased(t, old, "cancel releases the form")
 		assert.NotPanics(t, h.runIdle, "the pending focus idle does nothing")
 		assert.False(t, fs.inTextEditContext())
 		assert.NotPanics(t, func() { fs.toggleFormTag(2) })
 
+		fs.beginAddForm()
+		staleSearch := fs.formTagSearch
+		staleSearch.Ref() // its search-changed signal is delayed and still to come
+		staleSearch.SetText("web")
 		fs.beginEditForm()
+		gobject.SignalEmitByName(&staleSearch.Object, "search-changed")
+		assert.Equal(t, "✓ go", firstButton(fs.formTagMatches).GetLabel(), "the old search leaves the new form alone")
+		staleSearch.Unref()
+
 		old = watchChildren(fs.formBox)
 		fs.formTitleEntry.GrabFocus()
 		removed := &fs.formTitleEntry.Widget // only compared, never used
@@ -202,9 +217,7 @@ func TestGTKFavoritesSidebarReleasesForm(t *testing.T) {
 }
 
 func TestGTKFavoritesSidebarReleasesTagPrompt(t *testing.T) {
-	gtktest.RunOnMain(t, func() {
-		h, done := newControlsReleaseHarness(t)
-		defer done()
+	runWindowTest(t, func(h *controlsReleaseHarness) {
 		fs := h.fs
 
 		fs.showCreateTagPrompt()
@@ -245,9 +258,7 @@ func TestGTKFavoritesSidebarReleasesTagPrompt(t *testing.T) {
 }
 
 func TestGTKFavoritesSidebarDestroyReleasesControls(t *testing.T) {
-	gtktest.RunOnMain(t, func() {
-		h, done := newControlsReleaseHarness(t)
-		defer done()
+	runWindowTest(t, func(h *controlsReleaseHarness) {
 		fs := h.fs
 
 		fs.beginAddForm()
