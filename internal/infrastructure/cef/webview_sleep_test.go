@@ -61,6 +61,7 @@ func TestWebViewSleepBlockerTracksBrowserLifecycle(t *testing.T) {
 	wv.ctx = nil
 	wv.formEdited = true
 	wv.mediaCapture = true
+	wv.editableFrames = map[string]struct{}{"main": {}}
 	h := &handlerSet{wv: wv}
 
 	state := h.attachAfterCreatedBrowser(browser, host, 7)
@@ -74,6 +75,7 @@ func TestWebViewSleepBlockerTracksBrowserLifecycle(t *testing.T) {
 	require.Zero(t, wv.browserID)
 	require.False(t, wv.formEdited)
 	require.False(t, wv.mediaCapture)
+	require.Empty(t, wv.editableFrames)
 	require.Equal(t, port.SleepBlockerUnknown, wv.SleepBlocker())
 }
 
@@ -269,12 +271,22 @@ func TestSleepKeyHookDisablesCEFKeyboardHandler(t *testing.T) {
 	require.Nil(t, (&handlerSet{}).GetKeyboardHandler())
 }
 
-func TestEditableSeenSurvivesFocusMessagesOutOfOrder(t *testing.T) {
+func TestEditableFocusIsTrackedPerFrame(t *testing.T) {
 	wv := newSleepTestView(7)
-	wv.setEditableFocus(true)
-	wv.setEditableFocus(false) // The frame that lost the focus reports last.
-	require.True(t, wv.editableSeen)
-	require.Equal(t, port.SleepBlockerNone, wv.SleepBlocker())
+	h := &handlerSet{wv: wv}
+	mainFrame, child := cefmocks.NewMockFrame(t), cefmocks.NewMockFrame(t)
+	mainFrame.EXPECT().GetIdentifier().Return("main")
+	child.EXPECT().GetIdentifier().Return("child")
+	report := func(frame purecef.Frame, editable bool) {
+		h.OnProcessMessageReceived(nil, frame, 0, newTestBridgeProcessMessage(rendererBridgeMessageName, editable))
+	}
+	report(mainFrame, true)
+	report(child, true)
+	report(mainFrame, false) // The frame that lost the focus reports last.
+	require.Contains(t, wv.editableFrames, "child")
+	require.Equal(t, port.SleepBlockerNone, wv.SleepBlocker(), "focus alone is not an edit")
+	report(child, false)
+	require.Empty(t, wv.editableFrames, "keys pressed outside a field are not typing")
 }
 
 func TestWebViewSleepBlockerFocusAloneDoesNotBlock(t *testing.T) {
@@ -398,12 +410,14 @@ func (n stubSleepDomnode) GetFormControlElementType() purecef.DomFormControlType
 
 func TestWebViewSleepBlockerFormResetOnDocumentCommit(t *testing.T) {
 	wv := newSleepTestView(7)
+	wv.editableFrames = map[string]struct{}{"main": {}}
 	wv.formEdited = true
 	h := &handlerSet{wv: wv}
 	frame := cefmocks.NewMockFrame(t)
 	frame.EXPECT().IsMain().Return(false).Once()
 	h.OnLoadStart(nil, frame, 0)
 	require.Equal(t, port.SleepBlockerForm, wv.SleepBlocker(), "subframe load does not reset")
+	require.NotEmpty(t, wv.editableFrames)
 
 	frame = cefmocks.NewMockFrame(t)
 	frame.EXPECT().IsMain().Return(true).Once()
@@ -411,6 +425,7 @@ func TestWebViewSleepBlockerFormResetOnDocumentCommit(t *testing.T) {
 	sequence := wv.documentSeq
 	h.OnLoadStart(nil, frame, 0)
 	require.Equal(t, sequence+1, wv.documentSeq)
+	require.Empty(t, wv.editableFrames)
 	require.Equal(t, port.SleepBlockerNone, wv.SleepBlocker())
 }
 
@@ -488,7 +503,7 @@ func TestSleepKeyHookUsesCapturePhaseAndDisconnects(t *testing.T) {
 			overlay.SetChild(widget)
 			widget = &overlay.Widget
 		}
-		wv := &WebView{nativeWidget: widget, editableSeen: true}
+		wv := &WebView{nativeWidget: widget, editableFrames: map[string]struct{}{"main": {}}}
 		wv.installSleepKeyHookOnGTKThread()
 		controller := wv.sleepKeyController
 		wv.installSleepKeyHookOnGTKThread()

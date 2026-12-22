@@ -93,7 +93,7 @@ func (h *handlerSet) GetRequestHandler() purecef.RequestHandler { return h }
 
 func (h *handlerSet) OnProcessMessageReceived(
 	browser purecef.Browser,
-	_ purecef.Frame,
+	frame purecef.Frame,
 	_ purecef.ProcessID,
 	message purecef.ProcessMessage,
 ) int32 {
@@ -120,7 +120,9 @@ func (h *handlerSet) OnProcessMessageReceived(
 		}
 		h.wv.engine.handleExplicitClipboardBridgeText(h.wv.id, req.Action, req.Text)
 	case rendererBridgeActionEditableFocusChanged:
-		h.wv.setEditableFocus(payload == "1" || strings.EqualFold(payload, "true"))
+		editable := payload == "1" || strings.EqualFold(payload, "true")
+		h.wv.setFrameEditableFocus(frame, editable)
+		h.wv.setEditableFocus(editable)
 	case rendererBridgeActionFormControlFocusChanged:
 		h.wv.markFormEdited()
 	case rendererBridgeActionFocusSync:
@@ -545,7 +547,7 @@ func (h *handlerSet) OnLoadStart(_ purecef.Browser, frame purecef.Frame, _ purec
 		h.wv.endVimPageInteractionOnNavigation()
 		h.wv.mu.Lock()
 		h.wv.documentSeq++
-		h.wv.editableSeen = false
+		clear(h.wv.editableFrames)
 		h.wv.formEdited = false
 		h.wv.faviconSourcePendingToken = 0
 		h.wv.faviconSourceCompletedDocumentSeq = 0
@@ -1218,7 +1220,7 @@ func (h *handlerSet) OnBeforeClose(browser purecef.Browser) {
 	h.wv.browser = nil
 	h.wv.browserID = 0
 	h.wv.host = nil
-	h.wv.editableSeen = false
+	clear(h.wv.editableFrames)
 	h.wv.formEdited = false
 	h.wv.mediaCapture = false
 	h.wv.clearAppliedZoomCompensation()

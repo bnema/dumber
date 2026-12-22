@@ -126,6 +126,13 @@ func TestSleepWorkspace_ClearsPopupCloseHook(t *testing.T) {
 	assert.True(t, coordinator.WorkspaceAsleep(workspace))
 }
 
+func TestSleepWorkspace_CountWakeAsVisitKeepsAPaneThatDidNotWake(t *testing.T) {
+	coordinator := newSleepTestCoordinator()
+	coordinator.sleepingPanes["pane-1"] = "https://example.com/"
+	coordinator.CountWakeAsVisit("pane-1")
+	assert.True(t, coordinator.WorkspaceAsleep(entity.NewWorkspace("workspace-1", entity.NewPane("pane-1"))))
+}
+
 func TestSleepWorkspace_CountWakeAsVisitRecordsTheSamePage(t *testing.T) {
 	const uri = "https://example.com/"
 	coordinator := newSleepTestCoordinator()

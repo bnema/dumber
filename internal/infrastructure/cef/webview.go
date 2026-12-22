@@ -280,13 +280,13 @@ type WebView struct {
 	isLoading       bool
 	selectedText    string
 	focusedEditable bool
-	// editableSeen stays set until the next document. focusedEditable is not enough to
-	// detect typing: frames in other processes report focus in no guaranteed order.
-	editableSeen  bool
-	formEdited    bool
-	mediaCapture  bool
-	inputAttached bool
-	bridgeNonce   string
+	// editableFrames holds the frames with a focused text field. focusedEditable is not
+	// enough to detect typing: frames in other processes report in no guaranteed order.
+	editableFrames map[string]struct{}
+	formEdited     bool
+	mediaCapture   bool
+	inputAttached  bool
+	bridgeNonce    string
 	// vimPageToken is the secret for the armed Vim page interaction; results
 	// carrying any other token are rejected. Empty when none is armed.
 	vimPageToken string
@@ -1752,7 +1752,6 @@ func (wv *WebView) setEditableFocus(editable bool) {
 	wv.mu.Lock()
 	previous := wv.focusedEditable
 	wv.focusedEditable = editable
-	wv.editableSeen = wv.editableSeen || editable
 	cb := wv.callbacks
 	var timer stoppableTimer
 	if editable {
@@ -1775,6 +1774,23 @@ func (wv *WebView) setEditableFocus(editable bool) {
 			cb.OnEditableFocusChanged(editable)
 		})
 	}
+}
+
+func (wv *WebView) setFrameEditableFocus(frame purecef.Frame, editable bool) {
+	id := ""
+	if frame != nil {
+		id = frame.GetIdentifier()
+	}
+	wv.mu.Lock()
+	defer wv.mu.Unlock()
+	if !editable {
+		delete(wv.editableFrames, id)
+		return
+	}
+	if wv.editableFrames == nil {
+		wv.editableFrames = make(map[string]struct{})
+	}
+	wv.editableFrames[id] = struct{}{}
 }
 
 func (wv *WebView) cancelSelectionDebounce() {

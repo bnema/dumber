@@ -91,7 +91,7 @@ func (wv *WebView) installSleepKeyHookOnGTKThread() {
 	controller.SetPropagationPhase(gtk.PhaseCaptureValue)
 	wv.sleepKeyPressedCb = func(_ gtk.EventControllerKey, keyval, _ uint, state gdk.ModifierType) bool {
 		wv.mu.RLock()
-		editable := wv.editableSeen
+		editable := len(wv.editableFrames) > 0
 		wv.mu.RUnlock()
 		if keyPressEditsForm(keyval, state, editable) {
 			wv.markFormEdited()

@@ -98,6 +98,9 @@ func popupManagerHasPendingForPane(pm *popupManager, paneID entity.PaneID) bool 
 // CountWakeAsVisit makes the next page of a woken pane count as a visit: the user asked
 // for it, unlike the page that a wake loads again.
 func (c *Coordinator) CountWakeAsVisit(paneID entity.PaneID) {
+	if c.GetWebView(paneID) == nil {
+		return // Still asleep: the pane must stay known as such.
+	}
 	c.forgetSleepingPane(paneID)
 }
 
