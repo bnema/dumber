@@ -140,9 +140,13 @@ test: ## Run tests
 	@echo "Running tests..."
 	GOFLAGS=-mod=mod go test -v ./...
 
+# puregotk turns addresses returned by GTK back into Go pointers, which checkptr
+# (enabled by -race) rejects. Dumber's own packages keep the check.
+RACE_GCFLAGS=-gcflags='bnema.dev/puregotk/...=-d=checkptr=0'
+
 test-race: ## Run tests with race detection
 	@echo "Running tests with race detection..."
-	GOFLAGS=-mod=mod go test -race -v ./...
+	GOFLAGS=-mod=mod go test -race $(RACE_GCFLAGS) -v ./...
 
 test-cover: ## Run tests with coverage
 	@echo "Running tests with coverage..."
