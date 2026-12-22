@@ -2,8 +2,6 @@ package component
 
 import (
 	"context"
-	"fmt"
-	"strings"
 	"sync"
 	"time"
 
@@ -14,17 +12,24 @@ import (
 	"bnema.dev/puregotk/v4/gdk"
 	"bnema.dev/puregotk/v4/glib"
 	"bnema.dev/puregotk/v4/gtk"
+	"bnema.dev/puregotk/v4/pango"
 )
 
 const (
-	sessionIDMaxDisplay  = 20
 	sessionRowBoxSpacing = 8
-	sessionMaxTitleLen   = 45 // Max chars for pane title display
+	sessionPageIconSize  = 16
+	sessionGenericIcon   = "web-browser-symbolic"
 )
+
+// sessionRowRefs contains the widgets owned by one populated session row.
+type sessionRowRefs struct {
+	row          *gtk.ListBoxRow
+	details      *gtk.Box
+	detailsBuilt bool
+}
 
 // SessionManager is a modal overlay for managing sessions.
 type SessionManager struct {
-	// GTK widgets
 	outerBox       *gtk.Box
 	mainBox        *gtk.Box
 	headerBox      *gtk.Box
@@ -33,45 +38,35 @@ type SessionManager struct {
 	listBox        *gtk.ListBox
 	footerBox      *gtk.Box
 
-	// Parent overlay reference for sizing
 	parentOverlay layout.OverlayWidget
 
-	// State
 	mu               sync.RWMutex
 	visible          bool
 	sessions         []entity.SessionInfo
-	selectedIndex    int   // Index into sessions slice
-	expandedIndex    int   // -1 means none expanded
-	sessionToListRow []int // Maps session index to list row index
-	listRowToSession []int // Maps list row index to session index (-1 for non-session rows)
-	populatingList   bool  // True while rebuilding list, to ignore selection callbacks
+	selectedIndex    int
+	expandedSession  entity.SessionID
+	sessionToListRow []int
+	listRowToSession []int
+	sessionRows      map[entity.SessionID]*sessionRowRefs
+	populatingList   bool
 
-	// Dependencies
+	// GTK-main-thread only: one pending post-layout scroll callback.
+	scrollTickID       uint
+	scrollTickCallback *gtk.TickCallback
+
 	listSessionsUC  *usecase.ListSessionsUseCase
 	deleteSessionUC *usecase.DeleteSessionUseCase
 	currentSession  func() entity.SessionID
 
-	// Callbacks
 	onClose func()
 	onOpen  func(sessionID entity.SessionID)
 	onToast func(ctx context.Context, message string, level ToastLevel)
 
-	// GTK callback retention
 	retainedCallbacks []any
 
-	// Scaling
 	uiScale float64
 	style   string
-
-	// Cached measurements (populated after first layout)
-	measuredHeights struct {
-		sessionRow int  // Session row natural height
-		treeRow    int  // Tree row natural height
-		dividerRow int  // Divider row natural height
-		valid      bool // Whether cache is valid
-	}
-
-	ctx context.Context
+	ctx     context.Context
 }
 
 // SessionManagerConfig holds configuration for creating a SessionManager.
@@ -96,9 +91,6 @@ func (sm *SessionManager) currentSessionID() entity.SessionID {
 // NewSessionManager creates a new SessionManager component.
 func NewSessionManager(ctx context.Context, cfg SessionManagerConfig) *SessionManager {
 	log := logging.FromContext(ctx)
-
-	uiScale := normalizeUIScale(cfg.UIScale)
-
 	sm := &SessionManager{
 		ctx:             ctx,
 		listSessionsUC:  cfg.ListSessionsUC,
@@ -108,18 +100,15 @@ func NewSessionManager(ctx context.Context, cfg SessionManagerConfig) *SessionMa
 		onOpen:          cfg.OnOpen,
 		onToast:         cfg.OnToast,
 		selectedIndex:   -1,
-		expandedIndex:   -1,
-		uiScale:         uiScale,
+		sessionRows:     make(map[entity.SessionID]*sessionRowRefs),
+		uiScale:         normalizeUIScale(cfg.UIScale),
 		style:           cfg.Style,
 	}
-
 	if err := sm.createWidgets(); err != nil {
 		log.Error().Err(err).Msg("failed to create session manager widgets")
 		return nil
 	}
-
 	sm.attachKeyController()
-
 	log.Debug().Msg("session manager created")
 	return sm
 }
@@ -152,7 +141,6 @@ func (sm *SessionManager) Widget() *gtk.Widget {
 func (sm *SessionManager) Show(ctx context.Context) {
 	log := logging.FromContext(ctx)
 	log.Debug().Msg("showing session manager")
-
 	sm.mu.Lock()
 	if sm.visible {
 		sm.mu.Unlock()
@@ -161,16 +149,9 @@ func (sm *SessionManager) Show(ctx context.Context) {
 	sm.visible = true
 	sm.mu.Unlock()
 
-	// Calculate size and position
 	sm.resizeAndCenter()
-
-	// Show the widget
 	sm.outerBox.SetVisible(true)
-
-	// Load sessions asynchronously
 	go sm.loadSessions()
-
-	// Focus the list
 	if sm.listBox != nil {
 		sm.listBox.GrabFocus()
 	}
@@ -180,20 +161,19 @@ func (sm *SessionManager) Show(ctx context.Context) {
 func (sm *SessionManager) Hide(ctx context.Context) {
 	log := logging.FromContext(ctx)
 	log.Debug().Msg("hiding session manager")
-
+	sm.cancelScrollTick()
 	sm.mu.Lock()
-	if !sm.visible {
-		sm.mu.Unlock()
+	wasVisible := sm.visible
+	sm.visible = false
+	sm.expandedSession = ""
+	sm.sessionRows = make(map[entity.SessionID]*sessionRowRefs)
+	sm.mu.Unlock()
+	if !wasVisible {
 		return
 	}
-	sm.visible = false
-	sm.mu.Unlock()
 
 	sm.outerBox.SetVisible(false)
-
-	// Clear state
 	sm.listBox.RemoveAll()
-
 	if sm.onClose != nil {
 		sm.onClose()
 	}
@@ -211,7 +191,6 @@ func (sm *SessionManager) Toggle(ctx context.Context) {
 	sm.mu.RLock()
 	visible := sm.visible
 	sm.mu.RUnlock()
-
 	if visible {
 		sm.Hide(ctx)
 	} else {
@@ -226,15 +205,20 @@ func (sm *SessionManager) SetUIScale(scale float64) {
 		return
 	}
 	sm.uiScale = scale
-	sm.measuredHeights.valid = false
 	sm.resizeAndCenter()
 	if sm.IsVisible() {
+		sm.mu.RLock()
+		expandedID := sm.expandedSession
+		selectedID := sm.selectedSessionIDLocked()
+		sm.mu.RUnlock()
 		sm.populateList()
+		sm.selectSessionByID(selectedID)
+		sm.restoreExpandedSession(expandedID)
+	} else {
+		sm.resizeForContent()
 	}
 }
 
-// requestedDimensions returns the scale-aware modal width and top margin for
-// the current parent overlay, session size defaults, and UI scale.
 func (sm *SessionManager) requestedDimensions() (width, marginTop int) {
 	return CalculateModalDimensionsWithScale(sm.parentOverlay, SessionManagerSizeDefaults, sm.uiScale)
 }
@@ -243,15 +227,12 @@ func (sm *SessionManager) resizeAndCenter() {
 	if sm.outerBox == nil || sm.mainBox == nil {
 		return
 	}
-
 	width, marginTop := sm.requestedDimensions()
-
 	sm.mainBox.SetSizeRequest(width, -1)
 	sm.outerBox.SetMarginTop(marginTop)
 }
 
 func (sm *SessionManager) createWidgets() error {
-	// Outer container for positioning
 	sm.outerBox = gtk.NewBox(gtk.OrientationVerticalValue, 0)
 	if sm.outerBox == nil {
 		return errNilWidget("sessionOuterBox")
@@ -262,35 +243,25 @@ func (sm *SessionManager) createWidgets() error {
 	sm.outerBox.SetValign(gtk.AlignStartValue)
 	sm.outerBox.SetVisible(false)
 
-	// Main container with styling
 	sm.mainBox = gtk.NewBox(gtk.OrientationVerticalValue, 0)
 	if sm.mainBox == nil {
 		return errNilWidget("sessionMainBox")
 	}
 	sm.mainBox.AddCssClass("session-manager-container")
 	sm.mainBox.AddCssClass(modalStyleClass(sm.style))
-
-	// Header
 	if err := sm.initHeader(); err != nil {
 		return err
 	}
-
-	// Scrolled window for list
 	if err := sm.initList(); err != nil {
 		return err
 	}
-
-	// Footer with shortcuts
 	if err := sm.initFooter(); err != nil {
 		return err
 	}
-
-	// Assemble
 	sm.mainBox.Append(&sm.headerBox.Widget)
 	sm.mainBox.Append(&sm.scrolledWindow.Widget)
 	sm.mainBox.Append(&sm.footerBox.Widget)
 	sm.outerBox.Append(&sm.mainBox.Widget)
-
 	return nil
 }
 
@@ -300,7 +271,6 @@ func (sm *SessionManager) initHeader() error {
 		return errNilWidget("sessionHeaderBox")
 	}
 	sm.headerBox.AddCssClass("session-manager-header")
-
 	title := "Sessions"
 	sm.titleLabel = gtk.NewLabel(&title)
 	if sm.titleLabel == nil {
@@ -310,15 +280,12 @@ func (sm *SessionManager) initHeader() error {
 	sm.titleLabel.SetHalign(gtk.AlignStartValue)
 	sm.titleLabel.SetHexpand(true)
 	sm.headerBox.Append(&sm.titleLabel.Widget)
-
-	// Shortcut badge
 	shortcutText := "Ctrl+O"
 	shortcutLabel := gtk.NewLabel(&shortcutText)
 	if shortcutLabel != nil {
 		shortcutLabel.AddCssClass("omnibox-shortcut-badge")
 		sm.headerBox.Append(&shortcutLabel.Widget)
 	}
-
 	return nil
 }
 
@@ -329,20 +296,14 @@ func (sm *SessionManager) initList() error {
 	}
 	sm.scrolledWindow.AddCssClass("session-manager-scrolled")
 	sm.scrolledWindow.SetPolicy(gtk.PolicyNeverValue, gtk.PolicyAutomaticValue)
-	// Don't propagate natural height - we control it via resizeForContent
 	sm.scrolledWindow.SetPropagateNaturalHeight(false)
-
 	sm.listBox = gtk.NewListBox()
 	if sm.listBox == nil {
 		return errNilWidget("sessionListBox")
 	}
 	sm.listBox.AddCssClass("session-manager-list")
 	sm.listBox.SetSelectionMode(gtk.SelectionSingleValue)
-
-	// Connect row selection - map list row index to session index
 	rowSelectedCb := func(_ gtk.ListBox, rowPtr uintptr) {
-		// GTK emits row-selected with a NULL row when the selection is cleared
-		// (e.g. RemoveAll during a rebuild).
 		if rowPtr == 0 {
 			return
 		}
@@ -352,22 +313,18 @@ func (sm *SessionManager) initList() error {
 		}
 		listRowIdx := listBoxRowIndex(row)
 		sm.mu.Lock()
-		// Ignore selection changes while rebuilding the list
+		defer sm.mu.Unlock()
 		if sm.populatingList {
-			sm.mu.Unlock()
 			return
 		}
 		if listRowIdx >= 0 && listRowIdx < len(sm.listRowToSession) {
-			sessionIdx := sm.listRowToSession[listRowIdx]
-			if sessionIdx >= 0 {
+			if sessionIdx := sm.listRowToSession[listRowIdx]; sessionIdx >= 0 {
 				sm.selectedIndex = sessionIdx
 			}
 		}
-		sm.mu.Unlock()
 	}
 	sm.retainedCallbacks = append(sm.retainedCallbacks, rowSelectedCb)
 	sm.listBox.ConnectRowSelected(&rowSelectedCb)
-
 	sm.scrolledWindow.SetChild(&sm.listBox.Widget)
 	return nil
 }
@@ -378,7 +335,7 @@ func (sm *SessionManager) initFooter() error {
 		return errNilWidget("sessionFooterBox")
 	}
 	sm.footerBox.AddCssClass("session-manager-footer")
-	for _, shortcut := range [][2]string{{"↑↓", "navigate"}, {"Enter", "restore"}, {"Space", "preview"}, {"x", "delete"}, {"Esc", "close"}} {
+	for _, shortcut := range [][2]string{{"↑↓", "navigate"}, {"Enter", "restore"}, {"Space", "details"}, {"x", "delete"}, {"Esc", "close"}} {
 		group := gtk.NewBox(gtk.OrientationHorizontalValue, 4)
 		key := gtk.NewLabel(&shortcut[0])
 		label := gtk.NewLabel(&shortcut[1])
@@ -390,7 +347,6 @@ func (sm *SessionManager) initFooter() error {
 		group.Append(&label.Widget)
 		sm.footerBox.Append(&group.Widget)
 	}
-
 	return nil
 }
 
@@ -400,7 +356,6 @@ func (sm *SessionManager) attachKeyController() {
 		return
 	}
 	controller.SetPropagationPhase(gtk.PhaseCaptureValue)
-
 	keyPressedCb := func(_ gtk.EventControllerKey, keyval uint, _ uint, state gdk.ModifierType) bool {
 		return sm.handleKeyPress(keyval, state)
 	}
@@ -414,25 +369,18 @@ func (sm *SessionManager) handleKeyPress(keyval uint, _ gdk.ModifierType) bool {
 	case uint(gdk.KEY_Escape):
 		sm.Hide(sm.ctx)
 		return true
-
 	case uint(gdk.KEY_Up), uint(gdk.KEY_k):
 		sm.selectPrevious()
 		return true
-
 	case uint(gdk.KEY_Down), uint(gdk.KEY_j):
 		sm.selectNext()
 		return true
-
 	case uint(gdk.KEY_space), uint(gdk.KEY_Tab):
-		// Space/Tab expands/collapses to preview session contents
 		sm.toggleExpanded()
 		return true
-
 	case uint(gdk.KEY_Return), uint(gdk.KEY_KP_Enter), uint(gdk.KEY_r), uint(gdk.KEY_o):
-		// Enter/r/o restores the selected session
 		sm.openSelected()
 		return true
-
 	case uint(gdk.KEY_x), uint(gdk.KEY_d), uint(gdk.KEY_Delete):
 		sm.deleteSelected()
 		return true
@@ -442,24 +390,19 @@ func (sm *SessionManager) handleKeyPress(keyval uint, _ gdk.ModifierType) bool {
 
 func (sm *SessionManager) loadSessions() {
 	log := logging.FromContext(sm.ctx)
-
 	if sm.listSessionsUC == nil {
 		log.Warn().Msg("listSessionsUC is nil")
 		return
 	}
-
 	output, err := sm.listSessionsUC.Execute(sm.ctx, sm.currentSessionID(), SessionManagerListDefaults.MaxResults)
 	if err != nil {
 		log.Error().Err(err).Msg("failed to list sessions")
 		return
 	}
-
 	sm.mu.Lock()
 	sm.sessions = output.Sessions
 	sm.selectedIndex = 0
 	sm.mu.Unlock()
-
-	// Update UI on main thread
 	cb := glib.SourceFunc(func(_ uintptr) bool {
 		sm.populateList()
 		return false
@@ -467,28 +410,51 @@ func (sm *SessionManager) loadSessions() {
 	glib.IdleAdd(&cb, 0)
 }
 
-// populateListState holds state during list population.
-type populateListState struct {
-	listRowToSession []int
-	listRowCount     int
-	sessionRowCount  int
-	treeRowCount     int
-	dividerCount     int
-	expandedIdx      int
-	firstExitedIdx   int
-	hasActive        bool
+func (sm *SessionManager) selectedSessionIDLocked() entity.SessionID {
+	if sm.selectedIndex < 0 || sm.selectedIndex >= len(sm.sessions) || sm.sessions[sm.selectedIndex].Session == nil {
+		return ""
+	}
+	return sm.sessions[sm.selectedIndex].Session.ID
+}
+
+func (sm *SessionManager) selectSessionByID(sessionID entity.SessionID) {
+	if sessionID == "" {
+		return
+	}
+	sm.mu.Lock()
+	index := sessionIndexByID(sm.sessions, sessionID)
+	if index >= 0 {
+		sm.selectedIndex = index
+	}
+	sm.mu.Unlock()
+	if index >= 0 {
+		sm.selectBySessionIndex(index)
+	}
+}
+
+func sessionIndexByID(sessions []entity.SessionInfo, sessionID entity.SessionID) int {
+	for i, info := range sessions {
+		if info.Session != nil && info.Session.ID == sessionID {
+			return i
+		}
+	}
+	return -1
 }
 
 func (sm *SessionManager) populateList() {
+	sm.cancelScrollTick()
 	sm.mu.Lock()
-	sessions := sm.sessions
-	selectedIdx := sm.selectedIndex
+	sessions := append([]entity.SessionInfo(nil), sm.sessions...)
+	selectedID := sm.selectedSessionIDLocked()
 	sm.populatingList = true
 	sm.sessionToListRow = make([]int, len(sessions))
+	for i := range sm.sessionToListRow {
+		sm.sessionToListRow[i] = -1
+	}
 	sm.listRowToSession = nil
-	expandedIdx := sm.expandedIndex
+	sm.sessionRows = make(map[entity.SessionID]*sessionRowRefs)
+	sm.expandedSession = ""
 	sm.mu.Unlock()
-
 	if sm.listBox == nil {
 		sm.mu.Lock()
 		sm.populatingList = false
@@ -497,64 +463,39 @@ func (sm *SessionManager) populateList() {
 	}
 
 	sm.listBox.RemoveAll()
-
-	state := &populateListState{expandedIdx: expandedIdx, firstExitedIdx: -1}
-	for i, info := range sessions {
-		if info.IsCurrent || info.IsActive {
-			state.hasActive = true
-		} else if state.firstExitedIdx == -1 {
-			state.firstExitedIdx = i
+	entries := buildSessionListEntries(sessions, time.Now())
+	for _, entry := range entries {
+		if entry.SessionIndex < 0 {
+			if divider := sm.createDividerRow(entry.Header); divider != nil {
+				sm.listBox.Append(&divider.Widget)
+				sm.mu.Lock()
+				sm.listRowToSession = append(sm.listRowToSession, -1)
+				sm.mu.Unlock()
+			}
+			continue
 		}
-	}
 
-	for i, info := range sessions {
-		sm.addSessionToList(i, info, state)
+		i := entry.SessionIndex
+		info := sessions[i]
+		refs := sm.createSessionRow(info)
+		if refs == nil {
+			continue
+		}
+		sm.listBox.Append(&refs.row.Widget)
+		listRowIdx := listBoxRowIndex(refs.row)
+		sm.mu.Lock()
+		sm.sessionToListRow[i] = listRowIdx
+		sm.listRowToSession = append(sm.listRowToSession, i)
+		if info.Session != nil {
+			sm.sessionRows[info.Session.ID] = refs
+		}
+		sm.mu.Unlock()
 	}
-
 	sm.mu.Lock()
-	sm.listRowToSession = state.listRowToSession
 	sm.populatingList = false
 	sm.mu.Unlock()
-
-	sm.selectBySessionIndex(selectedIdx)
-
-	// Attempt to measure actual widget heights for accurate sizing
-	width, _ := sm.requestedDimensions()
-	sm.measureWidgetHeights(width)
-
-	sm.resizeForContent(state.sessionRowCount, state.dividerCount, state.treeRowCount)
-}
-
-func (sm *SessionManager) addSessionToList(i int, info entity.SessionInfo, state *populateListState) {
-	// Add divider before first exited session
-	if i == state.firstExitedIdx && state.hasActive {
-		if divider := sm.createDividerRow("EXITED"); divider != nil {
-			sm.listBox.Append(&divider.Widget)
-			state.listRowToSession = append(state.listRowToSession, -1)
-			state.listRowCount++
-			state.dividerCount++
-		}
-	}
-
-	sm.mu.Lock()
-	sm.sessionToListRow[i] = state.listRowCount
-	sm.mu.Unlock()
-	state.listRowToSession = append(state.listRowToSession, i)
-
-	if row := sm.createSessionRow(info); row != nil {
-		sm.listBox.Append(&row.Widget)
-		state.listRowCount++
-		state.sessionRowCount++
-	}
-
-	if i == state.expandedIdx && info.State != nil {
-		for _, treeRow := range sm.createTreeRows(info.State) {
-			sm.listBox.Append(&treeRow.Widget)
-			state.listRowToSession = append(state.listRowToSession, -1)
-			state.listRowCount++
-			state.treeRowCount++
-		}
-	}
+	sm.selectSessionByID(selectedID)
+	sm.resizeForContent()
 }
 
 func (sm *SessionManager) selectBySessionIndex(sessionIdx int) {
@@ -565,235 +506,29 @@ func (sm *SessionManager) selectBySessionIndex(sessionIdx int) {
 	}
 	listRow := sm.sessionToListRow[sessionIdx]
 	sm.mu.RUnlock()
-
+	if listRow < 0 || sm.listBox == nil {
+		return
+	}
 	row := sm.listBox.GetRowAtIndex(listRow)
 	if row == nil {
 		return
 	}
-
 	sm.listBox.SelectRow(row)
-
-	// Scroll the row into view using GrabFocus which triggers scroll
 	row.GrabFocus()
 }
 
-func (sm *SessionManager) resizeForContent(sessionRowCount, dividerCount, treeRowCount int) {
-	if sm.scrolledWindow == nil {
+// resizeForContent fits the real list content, capped to the scaled row budget.
+func (sm *SessionManager) resizeForContent() {
+	if sm.scrolledWindow == nil || sm.listBox == nil {
 		return
 	}
-
-	// Get row heights - use measured values if available, otherwise scale defaults
-	var sessionH, treeH, dividerH int
-	if sm.measuredHeights.valid {
-		sessionH = sm.measuredHeights.sessionRow
-		treeH = sm.measuredHeights.treeRow
-		dividerH = sm.measuredHeights.dividerRow
-	} else {
-		sessionH = ScaleValue(DefaultRowHeights.Standard, sm.uiScale)
-		treeH = ScaleValue(DefaultRowHeights.Compact, sm.uiScale)
-		dividerH = ScaleValue(DefaultRowHeights.Divider, sm.uiScale)
-	}
-
-	// Calculate actual content height
-	contentHeight := sessionRowCount*sessionH + dividerCount*dividerH + treeRowCount*treeH
-
-	// Calculate max visible height - limit to prevent oversized modal
-	maxVisibleHeight := SessionManagerListDefaults.MaxVisibleRows*sessionH + dividerH
-
-	// Cap at max visible height - rest will be scrollable
-	if contentHeight > maxVisibleHeight {
-		contentHeight = maxVisibleHeight
-	}
-
-	// Ensure minimum height for at least one row
-	if contentHeight < sessionH {
-		contentHeight = sessionH
-	}
-
-	// Schedule resize on main thread using shared helper
-	cb := glib.SourceFunc(func(_ uintptr) bool {
-		SetScrolledWindowHeight(sm.scrolledWindow, contentHeight)
-		sm.outerBox.QueueResize()
-		return false
-	})
-	glib.IdleAdd(&cb, 0)
-}
-
-// measureWidgetHeights attempts to measure actual row heights from the list.
-// Must be called after list is populated. Updates measuredHeights cache if successful.
-func (sm *SessionManager) measureWidgetHeights(forWidth int) {
-	if sm.listBox == nil || sm.measuredHeights.valid {
-		return
-	}
-
-	// We need to find different row types and measure them.
-	// Session rows have "session-row" class, tree rows have "session-tree-row" class,
-	// divider rows have "session-divider" class.
-
-	// For now, measure using first row and estimate others based on ratio.
-	// This is simpler and works well enough since we have fallback scaling.
-	row := sm.listBox.GetRowAtIndex(0)
-	if row == nil {
-		return
-	}
-
-	sessionH := MeasureWidgetHeight(&row.Widget, forWidth)
-	if sessionH <= 0 {
-		return
-	}
-
-	// Estimate tree and divider heights based on ratio to standard row
-	// These ratios match the original constants: tree=28/50, divider=30/50
-	treeH := sessionH * DefaultRowHeights.Compact / DefaultRowHeights.Standard
-	dividerH := sessionH * DefaultRowHeights.Divider / DefaultRowHeights.Standard
-
-	sm.measuredHeights.sessionRow = sessionH
-	sm.measuredHeights.treeRow = treeH
-	sm.measuredHeights.dividerRow = dividerH
-	sm.measuredHeights.valid = true
-}
-
-// createTreeRows creates tree rows showing the tab/pane structure of a session.
-func (sm *SessionManager) createTreeRows(state *entity.SessionState) []*gtk.ListBoxRow {
-	if state == nil {
-		return nil
-	}
-
-	var rows []*gtk.ListBoxRow
-
-	for tabIdx, tab := range state.Tabs {
-		isLastTab := tabIdx == len(state.Tabs)-1
-
-		// Tab row
-		tabRow := sm.createTreeRow(tab.Name, "tab", !isLastTab, 0)
-		if tabRow != nil {
-			rows = append(rows, tabRow)
-		}
-
-		// Pane rows under this tab
-		paneRows := sm.createPaneTreeRows(&tab.Workspace)
-		rows = append(rows, paneRows...)
-	}
-
-	return rows
-}
-
-// createPaneTreeRows creates rows for the pane tree under a tab.
-func (sm *SessionManager) createPaneTreeRows(ws *entity.WorkspaceSnapshot) []*gtk.ListBoxRow {
-	if ws == nil || ws.Root == nil {
-		return nil
-	}
-
-	var rows []*gtk.ListBoxRow
-	sm.collectPaneRows(&rows, ws.Root, 1, true)
-	return rows
-}
-
-// collectPaneRows recursively collects pane tree rows.
-func (sm *SessionManager) collectPaneRows(
-	rows *[]*gtk.ListBoxRow,
-	node *entity.PaneNodeSnapshot,
-	depth int,
-	isLast bool,
-) {
-	if node == nil {
-		return
-	}
-
-	if node.Pane != nil {
-		// Leaf node (actual pane)
-		title := node.Pane.Title
-		if title == "" {
-			title = node.Pane.URI
-		}
-		if len(title) > sessionMaxTitleLen {
-			title = title[:sessionMaxTitleLen-3] + "..."
-		}
-
-		row := sm.createTreeRow(title, "pane", !isLast, depth)
-		if row != nil {
-			*rows = append(*rows, row)
-		}
-	} else if len(node.Children) > 0 {
-		// Container node (split)
-		splitLabel := "split"
-		if node.IsStacked {
-			splitLabel = "stacked"
-		} else if node.SplitRatio > 0 {
-			splitLabel = fmt.Sprintf("split %.0f%%", node.SplitRatio*100)
-		}
-
-		row := sm.createTreeRow(splitLabel, "split", !isLast, depth)
-		if row != nil {
-			*rows = append(*rows, row)
-		}
-
-		// Recurse into children
-		for i, child := range node.Children {
-			isLastChild := i == len(node.Children)-1
-			sm.collectPaneRows(rows, child, depth+1, isLastChild)
-		}
-	}
-}
-
-// createTreeRow creates a single tree row with proper indentation and branch characters.
-func (sm *SessionManager) createTreeRow(text, nodeType string, hasSibling bool, depth int) *gtk.ListBoxRow {
-	row := gtk.NewListBoxRow()
-	if row == nil {
-		return nil
-	}
-	row.SetSelectable(false)
-	row.SetActivatable(false)
-	row.AddCssClass("session-tree-row")
-
-	hbox := gtk.NewBox(gtk.OrientationHorizontalValue, 4)
-	if hbox == nil {
-		return nil
-	}
-	hbox.AddCssClass("session-tree-content")
-
-	// Build indent and branch prefix
-	var prefix string
-	var indent strings.Builder
-	indent.WriteString("  ") // Base indent (minimal, tree branches provide visual alignment)
-	for range depth {
-		indent.WriteString("   ") // 3 spaces per depth level
-	}
-
-	// Branch character
-	if hasSibling {
-		prefix = "├── "
-	} else {
-		prefix = "└── "
-	}
-
-	// Icon based on node type
-	var icon string
-	switch nodeType {
-	case "tab":
-		icon = "󰓩 " // Tab icon (nerd font)
-	case "pane":
-		icon = "󰕮 " // Pane icon
-	case "split":
-		icon = "󰯍 " // Split icon
-	default:
-		icon = "  "
-	}
-
-	// Create the label with all parts
-	labelText := indent.String() + prefix + icon + text
-	label := gtk.NewLabel(&labelText)
-	if label == nil {
-		return nil
-	}
-	label.AddCssClass("session-tree-label")
-	label.SetHalign(gtk.AlignStartValue)
-	label.SetEllipsize(2) // PANGO_ELLIPSIZE_END
-
-	hbox.Append(&label.Widget)
-	row.SetChild(&hbox.Widget)
-
-	return row
+	width, _ := sm.requestedDimensions()
+	contentHeight := MeasureWidgetHeight(&sm.listBox.Widget, width)
+	maxHeight := SessionManagerListDefaults.MaxVisibleRows*ScaleValue(DefaultRowHeights.Standard, sm.uiScale) +
+		ScaleValue(DefaultRowHeights.Divider, sm.uiScale)
+	contentHeight = sessionContentHeight(contentHeight, maxHeight)
+	SetScrolledWindowHeight(sm.scrolledWindow, contentHeight)
+	sm.outerBox.QueueResize()
 }
 
 func (sm *SessionManager) createDividerRow(text string) *gtk.ListBoxRow {
@@ -803,7 +538,6 @@ func (sm *SessionManager) createDividerRow(text string) *gtk.ListBoxRow {
 	}
 	row.SetSelectable(false)
 	row.SetActivatable(false)
-
 	label := gtk.NewLabel(&text)
 	if label == nil {
 		return nil
@@ -811,74 +545,155 @@ func (sm *SessionManager) createDividerRow(text string) *gtk.ListBoxRow {
 	label.AddCssClass("session-divider")
 	label.SetHalign(gtk.AlignStartValue)
 	row.SetChild(&label.Widget)
-
 	return row
 }
 
-func (sm *SessionManager) createSessionRow(info entity.SessionInfo) *gtk.ListBoxRow {
+// createPageIcon is the single favicon construction point for summary/detail pages.
+func (sm *SessionManager) createPageIcon(uri string) *gtk.Image {
+	_ = uri // Favicon loading is added by the subsequent favicon wiring task.
+	image := gtk.NewImage()
+	if image == nil {
+		return nil
+	}
+	iconName := sessionGenericIcon
+	image.SetFromIconName(&iconName)
+	image.SetPixelSize(ScaleValue(sessionPageIconSize, sm.uiScale))
+	image.AddCssClass("session-favicon")
+	return image
+}
+
+func (sm *SessionManager) createSessionRow(info entity.SessionInfo) *sessionRowRefs {
 	row := gtk.NewListBoxRow()
 	if row == nil {
 		return nil
 	}
 	row.AddCssClass("session-manager-row-wrapper")
-
-	hbox := gtk.NewBox(gtk.OrientationHorizontalValue, sessionRowBoxSpacing)
-	if hbox == nil {
+	container := gtk.NewBox(gtk.OrientationVerticalValue, 0)
+	summary := gtk.NewBox(gtk.OrientationHorizontalValue, sessionRowBoxSpacing)
+	details := gtk.NewBox(gtk.OrientationVerticalValue, 0)
+	if container == nil || summary == nil || details == nil {
 		return nil
 	}
-	hbox.AddCssClass("session-manager-row")
-
+	summary.AddCssClass("session-manager-row")
 	if !info.IsCurrent && !info.IsActive {
-		hbox.AddCssClass("session-exited")
+		summary.AddCssClass("session-exited")
 	}
-	sm.addSessionInfo(hbox, info)
-	sm.addRelativeTime(hbox, info)
+	details.AddCssClass("session-details")
+	details.SetVisible(false)
 
-	row.SetChild(&hbox.Widget)
-	return row
-}
+	var uri string
+	if info.State != nil {
+		if pane := info.State.ActivePane(); pane != nil {
+			uri = pane.URI
+		}
+	}
+	if icon := sm.createPageIcon(uri); icon != nil {
+		icon.SetValign(gtk.AlignCenterValue)
+		summary.Append(&icon.Widget)
+	}
 
-func (sm *SessionManager) addSessionInfo(hbox *gtk.Box, info entity.SessionInfo) {
 	infoBox := gtk.NewBox(gtk.OrientationVerticalValue, 0)
 	if infoBox == nil {
-		return
+		return nil
 	}
 	infoBox.SetHexpand(true)
 	infoBox.SetValign(gtk.AlignCenterValue)
-	title := sessionDateTitle(info.Session.StartedAt, time.Now())
-	subtitle := sessionSubtitle(info)
-	for _, item := range []struct{ text, class string }{{title, "session-title"}, {subtitle, "session-count"}} {
-		label := gtk.NewLabel(&item.text)
-		if label != nil {
-			label.AddCssClass(item.class)
-			label.SetHalign(gtk.AlignStartValue)
-			infoBox.Append(&label.Widget)
-		}
+	sm.appendSessionSummaryText(infoBox, info)
+	summary.Append(&infoBox.Widget)
+	sm.appendSessionStatus(summary, info)
+	container.Append(&summary.Widget)
+	container.Append(&details.Widget)
+	row.SetChild(&container.Widget)
+	return &sessionRowRefs{row: row, details: details}
+}
+
+func newSessionRowPresentation(info entity.SessionInfo) sessionRowModel {
+	relativeTime := ""
+	if !info.UpdatedAt.IsZero() {
+		relativeTime = usecase.GetRelativeTime(info.UpdatedAt)
 	}
-	hbox.Append(&infoBox.Widget)
-	if info.IsCurrent || info.IsActive {
-		status := "Open"
-		if info.IsCurrent {
-			status = "Current"
-		}
-		label := gtk.NewLabel(&status)
-		if label != nil {
-			label.AddCssClass("session-state")
-			if info.IsCurrent {
-				label.AddCssClass("session-state-current")
-			}
-			hbox.Append(&label.Widget)
+	return newSessionRowModel(info, relativeTime)
+}
+
+func (sm *SessionManager) appendSessionSummaryText(box *gtk.Box, info entity.SessionInfo) {
+	model := newSessionRowPresentation(info)
+	if label := newSessionEllipsizedLabel(model.Title, "session-title"); label != nil {
+		box.Append(&label.Widget)
+	}
+	if model.Subtitle != "" {
+		if label := newSessionEllipsizedLabel(model.Subtitle, "session-subtitle"); label != nil {
+			box.Append(&label.Widget)
 		}
 	}
 }
 
-func (sm *SessionManager) addRelativeTime(hbox *gtk.Box, info entity.SessionInfo) {
-	relTime := usecase.GetRelativeTime(info.UpdatedAt)
-	timeLabel := gtk.NewLabel(&relTime)
-	if timeLabel != nil {
-		timeLabel.AddCssClass("session-time")
-		timeLabel.SetValign(gtk.AlignCenterValue)
-		hbox.Append(&timeLabel.Widget)
+func (sm *SessionManager) appendSessionStatus(summary *gtk.Box, info entity.SessionInfo) {
+	model := newSessionRowPresentation(info)
+	if model.Status == "" {
+		return
+	}
+	class := "session-time"
+	if model.Current {
+		class = "session-state"
+	}
+	label := gtk.NewLabel(&model.Status)
+	if label == nil {
+		return
+	}
+	label.AddCssClass(class)
+	if model.Current {
+		label.AddCssClass("session-state-current")
+	}
+	label.SetValign(gtk.AlignCenterValue)
+	label.SetHalign(gtk.AlignEndValue)
+	summary.Append(&label.Widget)
+}
+
+func newSessionEllipsizedLabel(text, class string) *gtk.Label {
+	label := gtk.NewLabel(&text)
+	if label == nil {
+		return nil
+	}
+	label.AddCssClass(class)
+	label.SetHalign(gtk.AlignStartValue)
+	label.SetHexpand(true)
+	label.SetXalign(0)
+	label.SetEllipsize(pango.EllipsizeEndValue)
+	return label
+}
+
+func (sm *SessionManager) buildSessionDetails(details *gtk.Box, state *entity.SessionState) {
+	model := newSessionDetailModel(state)
+	for _, page := range model.Pages {
+		for _, heading := range []string{page.WindowHeading, page.TabHeading} {
+			if heading == "" {
+				continue
+			}
+			if label := newSessionEllipsizedLabel(heading, "session-detail-heading"); label != nil {
+				details.Append(&label.Widget)
+			}
+		}
+		row := gtk.NewBox(gtk.OrientationHorizontalValue, sessionRowBoxSpacing)
+		if row == nil {
+			continue
+		}
+		row.AddCssClass("session-detail-row")
+		if icon := sm.createPageIcon(page.URI); icon != nil {
+			row.Append(&icon.Widget)
+		}
+		if title := newSessionEllipsizedLabel(page.Title, "session-detail-title"); title != nil {
+			row.Append(&title.Widget)
+		}
+		if page.Host != "" {
+			host := page.Host
+			if label := gtk.NewLabel(&host); label != nil {
+				label.AddCssClass("session-detail-host")
+				label.SetHalign(gtk.AlignEndValue)
+				label.SetEllipsize(pango.EllipsizeEndValue)
+				row.Append(&label.Widget)
+			}
+		}
+		details.Append(&row.Widget)
 	}
 }
 
@@ -891,11 +706,10 @@ func (sm *SessionManager) selectPrevious() {
 	}
 	sm.selectedIndex--
 	if sm.selectedIndex < 0 {
-		sm.selectedIndex = maxIndex // Wrap to bottom
+		sm.selectedIndex = maxIndex
 	}
 	idx := sm.selectedIndex
 	sm.mu.Unlock()
-
 	sm.selectBySessionIndex(idx)
 }
 
@@ -908,25 +722,152 @@ func (sm *SessionManager) selectNext() {
 	}
 	sm.selectedIndex++
 	if sm.selectedIndex > maxIndex {
-		sm.selectedIndex = 0 // Wrap to top
+		sm.selectedIndex = 0
 	}
 	idx := sm.selectedIndex
 	sm.mu.Unlock()
-
 	sm.selectBySessionIndex(idx)
 }
 
-func (sm *SessionManager) toggleExpanded() {
-	sm.mu.Lock()
-	if sm.expandedIndex == sm.selectedIndex {
-		sm.expandedIndex = -1 // collapse
-	} else {
-		sm.expandedIndex = sm.selectedIndex // expand
+func (sm *SessionManager) restoreExpandedSession(sessionID entity.SessionID) {
+	if sessionID == "" {
+		return
 	}
+	sm.mu.Lock()
+	index := sessionIndexByID(sm.sessions, sessionID)
+	if index < 0 {
+		sm.mu.Unlock()
+		return
+	}
+	sm.selectedIndex = index
+	sm.expandedSession = sessionID
+	refs := sm.sessionRows[sessionID]
+	info := sm.sessions[index]
+	sm.mu.Unlock()
+	if refs == nil || refs.details == nil {
+		return
+	}
+	if !refs.detailsBuilt {
+		sm.buildSessionDetails(refs.details, info.State)
+		refs.detailsBuilt = true
+	}
+	refs.details.SetVisible(true)
+	sm.resizeForContent()
+	sm.keepRowVisibleAfterLayout(sessionID, refs.row)
+}
+
+func (sm *SessionManager) toggleExpanded() {
+	sm.cancelScrollTick()
+	sm.mu.Lock()
+	if sm.selectedIndex < 0 || sm.selectedIndex >= len(sm.sessions) {
+		sm.mu.Unlock()
+		return
+	}
+	info := sm.sessions[sm.selectedIndex]
+	if info.Session == nil {
+		sm.mu.Unlock()
+		return
+	}
+	sessionID := info.Session.ID
+	previousID := sm.expandedSession
+	if previousID == sessionID {
+		sm.expandedSession = ""
+	} else {
+		sm.expandedSession = sessionID
+	}
+	previous := sm.sessionRows[previousID]
+	selected := sm.sessionRows[sessionID]
 	sm.mu.Unlock()
 
-	// Rebuild the list to show/hide tree
-	sm.populateList()
+	if previous != nil && previous != selected && previous.details != nil {
+		previous.details.SetVisible(false)
+	}
+	if selected == nil || selected.details == nil {
+		sm.resizeForContent()
+		return
+	}
+	expanded := previousID != sessionID
+	if expanded && !selected.detailsBuilt {
+		sm.buildSessionDetails(selected.details, info.State)
+		selected.detailsBuilt = true
+	}
+	selected.details.SetVisible(expanded)
+	sm.resizeForContent()
+	if expanded {
+		sm.keepRowVisibleAfterLayout(sessionID, selected.row)
+	}
+}
+
+// keepRowVisibleAfterLayout changes the adjustment only after GTK has allocated
+// the newly visible details. It never changes selection or grabs focus.
+func (sm *SessionManager) keepRowVisibleAfterLayout(sessionID entity.SessionID, row *gtk.ListBoxRow) {
+	if row == nil || sm.listBox == nil {
+		return
+	}
+	sm.cancelScrollTick()
+	callback := new(gtk.TickCallback)
+	*callback = func(_, _, _ uintptr) bool {
+		if sm.scrollTickCallback == callback {
+			sm.scrollTickCallback = nil
+			sm.scrollTickID = 0
+		}
+		// GTK removes a false-returning tick itself; release its purego slot.
+		defer func() { _ = glib.UnrefCallback(callback) }()
+		sm.mu.RLock()
+		stillExpanded := sm.visible && sm.expandedSession == sessionID
+		currentRefs := sm.sessionRows[sessionID]
+		sm.mu.RUnlock()
+		if !stillExpanded || currentRefs == nil || currentRefs.row != row {
+			return false
+		}
+		sm.resizeForContent()
+		sm.adjustScrollForExpandedRow(row)
+		return false
+	}
+	tickID := sm.listBox.AddTickCallback(callback, 0, nil)
+	if tickID == 0 {
+		_ = glib.UnrefCallback(callback)
+		return
+	}
+	sm.scrollTickID = tickID
+	sm.scrollTickCallback = callback
+}
+
+func (sm *SessionManager) cancelScrollTick() {
+	callback := sm.scrollTickCallback
+	tickID := sm.scrollTickID
+	sm.scrollTickCallback = nil
+	sm.scrollTickID = 0
+	if callback == nil {
+		return
+	}
+	if tickID != 0 && sm.listBox != nil {
+		sm.listBox.RemoveTickCallback(tickID)
+	}
+	_ = glib.UnrefCallback(callback)
+}
+
+func (sm *SessionManager) adjustScrollForExpandedRow(row *gtk.ListBoxRow) {
+	if row == nil || sm.scrolledWindow == nil || sm.listBox == nil {
+		return
+	}
+	adjustment := sm.scrolledWindow.GetVadjustment()
+	if adjustment == nil {
+		return
+	}
+	rowHeight := row.GetAllocatedHeight()
+	pageSize := adjustment.GetPageSize()
+	if rowHeight <= 0 || pageSize <= 0 {
+		return
+	}
+	var destX, rowTop float64
+	if !row.TranslateCoordinates(&sm.listBox.Widget, 0, 0, &destX, &rowTop) {
+		return
+	}
+	value := sessionExpandedScrollValue(adjustment.GetValue(), pageSize, rowTop, float64(rowHeight))
+	if value != adjustment.GetValue() {
+		adjustment.SetValue(value)
+	}
 }
 
 func (sm *SessionManager) openSelected() {
@@ -937,10 +878,7 @@ func (sm *SessionManager) openSelected() {
 	}
 	info := sm.sessions[sm.selectedIndex]
 	sm.mu.RUnlock()
-
 	log := logging.FromContext(sm.ctx)
-
-	// Don't open current session
 	if info.IsCurrent {
 		log.Debug().Msg("cannot open current session")
 		if sm.onToast != nil {
@@ -948,11 +886,8 @@ func (sm *SessionManager) openSelected() {
 		}
 		return
 	}
-
 	log.Info().Str("session_id", string(info.Session.ID)).Msg("opening session")
-
 	sm.Hide(sm.ctx)
-
 	if sm.onOpen != nil {
 		sm.onOpen(info.Session.ID)
 	}
@@ -966,10 +901,7 @@ func (sm *SessionManager) deleteSelected() {
 	}
 	info := sm.sessions[sm.selectedIndex]
 	sm.mu.RUnlock()
-
 	log := logging.FromContext(sm.ctx)
-
-	// Don't delete current or active sessions (early check before async)
 	if info.IsCurrent || info.IsActive {
 		log.Debug().Msg("cannot delete current or active session")
 		if sm.onToast != nil {
@@ -977,21 +909,20 @@ func (sm *SessionManager) deleteSelected() {
 		}
 		return
 	}
-
 	if sm.deleteSessionUC == nil {
 		log.Error().Msg("delete session use case not available")
 		return
 	}
-
 	sessionID := info.Session.ID
 	log.Info().Str("session_id", string(sessionID)).Msg("deleting session")
-
+	sm.mu.Lock()
+	sm.expandedSession = ""
+	sm.mu.Unlock()
 	go func() {
 		err := sm.deleteSessionUC.Execute(sm.ctx, usecase.DeleteSessionInput{
 			SessionID:        sessionID,
 			CurrentSessionID: sm.currentSessionID(),
 		})
-
 		cb := glib.SourceFunc(func(_ uintptr) bool {
 			if err != nil {
 				log.Error().Err(err).Msg("failed to delete session")
@@ -1010,13 +941,14 @@ func (sm *SessionManager) deleteSelected() {
 
 // Destroy cleans up session manager resources.
 func (sm *SessionManager) Destroy() {
+	sm.cancelScrollTick()
 	sm.mu.Lock()
 	sm.visible = false
+	sm.expandedSession = ""
+	sm.sessionRows = nil
 	sm.mu.Unlock()
-
 	sm.parentOverlay = nil
 	sm.retainedCallbacks = nil
-
 	if sm.outerBox != nil {
 		sm.outerBox.Unparent()
 		sm.outerBox = nil

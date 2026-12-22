@@ -5,8 +5,21 @@ import (
 	"testing"
 
 	"bnema.dev/dumber/internal/domain/entity"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestSessionIndexByID(t *testing.T) {
+	sessions := []entity.SessionInfo{
+		{Session: &entity.Session{ID: "first"}},
+		{},
+		{Session: &entity.Session{ID: "second"}},
+	}
+	assert.Equal(t, 0, sessionIndexByID(sessions, "first"))
+	assert.Equal(t, 2, sessionIndexByID(sessions, "second"))
+	assert.Equal(t, -1, sessionIndexByID(sessions, "deleted"))
+	assert.Equal(t, -1, sessionIndexByID(sessions, ""))
+}
 
 func TestSessionManagerOpenCurrentSessionShowsAlreadyOpen(t *testing.T) {
 	ctx := context.Background()

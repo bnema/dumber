@@ -1,0 +1,235 @@
+package component
+
+import (
+	"testing"
+	"time"
+
+	"bnema.dev/dumber/internal/domain/entity"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func viewModelPane(id, title, uri string) *entity.PaneSnapshot {
+	return &entity.PaneSnapshot{ID: entity.PaneID(id), Title: title, URI: uri}
+}
+
+func viewModelTab(activePane string, panes ...*entity.PaneSnapshot) entity.TabSnapshot {
+	children := make([]*entity.PaneNodeSnapshot, 0, len(panes))
+	for _, pane := range panes {
+		children = append(children, &entity.PaneNodeSnapshot{Pane: pane})
+	}
+	var root *entity.PaneNodeSnapshot
+	if len(children) == 1 {
+		root = children[0]
+	} else if len(children) > 1 {
+		root = &entity.PaneNodeSnapshot{Children: children}
+	}
+	return entity.TabSnapshot{Workspace: entity.WorkspaceSnapshot{
+		Root: root, ActivePaneID: entity.PaneID(activePane),
+	}}
+}
+
+func TestSessionGroupLabel(t *testing.T) {
+	paris, err := time.LoadLocation("Europe/Paris")
+	require.NoError(t, err)
+	newYork, err := time.LoadLocation("America/New_York")
+	require.NoError(t, err)
+
+	tests := []struct {
+		name      string
+		updatedAt time.Time
+		now       time.Time
+		want      string
+	}{
+		{name: "zero time", now: time.Date(2026, 12, 22, 12, 0, 0, 0, paris), want: "Older"},
+		{name: "today", updatedAt: time.Date(2026, 12, 22, 0, 1, 0, 0, paris), now: time.Date(2026, 12, 22, 23, 59, 0, 0, paris), want: "Today"},
+		{name: "viewer timezone changes day", updatedAt: time.Date(2026, 12, 21, 23, 30, 0, 0, time.UTC), now: time.Date(2026, 12, 22, 0, 30, 0, 0, paris), want: "Today"},
+		{name: "yesterday", updatedAt: time.Date(2026, 12, 21, 23, 59, 0, 0, paris), now: time.Date(2026, 12, 22, 0, 1, 0, 0, paris), want: "Yesterday"},
+		{name: "spring DST yesterday is 23 hours", updatedAt: time.Date(2026, 3, 29, 0, 30, 0, 0, paris), now: time.Date(2026, 3, 30, 0, 15, 0, 0, paris), want: "Yesterday"},
+		{name: "spring DST two calendar days", updatedAt: time.Date(2026, 3, 28, 12, 0, 0, 0, paris), now: time.Date(2026, 3, 30, 12, 0, 0, 0, paris), want: "This week"},
+		{name: "fall DST yesterday is 25 hours", updatedAt: time.Date(2026, 10, 24, 12, 0, 0, 0, paris), now: time.Date(2026, 10, 25, 12, 0, 0, 0, paris), want: "Yesterday"},
+		{name: "fall DST six calendar days", updatedAt: time.Date(2026, 10, 19, 12, 0, 0, 0, paris), now: time.Date(2026, 10, 25, 12, 0, 0, 0, paris), want: "This week"},
+		{name: "two days", updatedAt: time.Date(2026, 12, 20, 12, 0, 0, 0, paris), now: time.Date(2026, 12, 22, 12, 0, 0, 0, paris), want: "This week"},
+		{name: "six days", updatedAt: time.Date(2026, 12, 16, 12, 0, 0, 0, paris), now: time.Date(2026, 12, 22, 12, 0, 0, 0, paris), want: "This week"},
+		{name: "seven days", updatedAt: time.Date(2026, 12, 15, 12, 0, 0, 0, paris), now: time.Date(2026, 12, 22, 12, 0, 0, 0, paris), want: "Older"},
+		{name: "new york DST", updatedAt: time.Date(2026, 11, 1, 0, 30, 0, 0, newYork), now: time.Date(2026, 11, 2, 0, 15, 0, 0, newYork), want: "Yesterday"},
+		{name: "future date", updatedAt: time.Date(2026, 12, 23, 12, 0, 0, 0, paris), now: time.Date(2026, 12, 22, 12, 0, 0, 0, paris), want: "Older"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, sessionGroupLabel(tt.updatedAt, tt.now))
+		})
+	}
+}
+
+func TestSessionDomainsSubtitle(t *testing.T) {
+	tests := []struct {
+		name    string
+		domains []string
+		want    string
+	}{
+		{name: "none", want: ""},
+		{name: "one", domains: []string{"example.com"}, want: "example.com"},
+		{name: "three", domains: []string{"a.example", "b.example", "c.example"}, want: "a.example · b.example · c.example"},
+		{name: "overflow", domains: []string{"a.example", "b.example", "c.example", "d.example", "e.example"}, want: "a.example · b.example · c.example +2"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, sessionDomainsSubtitle(tt.domains))
+		})
+	}
+}
+
+func TestNewSessionRowModel(t *testing.T) {
+	state := &entity.SessionState{
+		Version: entity.SessionStateVersion,
+		Windows: []entity.WindowSnapshot{{Tabs: []entity.TabSnapshot{
+			viewModelTab("one",
+				viewModelPane("one", "  Active page  ", "https://www.active.example:8443"),
+				viewModelPane("two", "", "https://two.example"),
+				viewModelPane("three", "", "https://three.example"),
+				viewModelPane("four", "", "https://four.example"),
+			),
+		}}},
+	}
+	tests := []struct {
+		name         string
+		info         entity.SessionInfo
+		wantTitle    string
+		wantSubtitle string
+		wantStatus   string
+		wantPane     bool
+		wantCurrent  bool
+	}{
+		{name: "no state", info: entity.SessionInfo{}, wantTitle: "No saved pages"},
+		{name: "state without pane", info: entity.SessionInfo{State: &entity.SessionState{Version: 2}}, wantTitle: "No saved pages"},
+		{name: "page and domains", info: entity.SessionInfo{State: state}, wantTitle: "Active page", wantSubtitle: "active.example · two.example · three.example +1", wantPane: true},
+		{name: "current", info: entity.SessionInfo{State: state, IsCurrent: true}, wantTitle: "Active page", wantSubtitle: "active.example · two.example · three.example +1", wantStatus: "Current", wantPane: true, wantCurrent: true},
+		{name: "active non-current uses time", info: entity.SessionInfo{State: state, IsActive: true, UpdatedAt: time.Now()}, wantTitle: "Active page", wantSubtitle: "active.example · two.example · three.example +1", wantStatus: "43m ago", wantPane: true},
+		{name: "no http domains", info: entity.SessionInfo{State: &entity.SessionState{Version: 1, Tabs: []entity.TabSnapshot{viewModelTab("local", viewModelPane("local", "", "file:///tmp/page"))}}}, wantTitle: "file:///tmp/page", wantPane: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			model := newSessionRowModel(tt.info, "43m ago")
+			assert.Equal(t, tt.wantTitle, model.Title)
+			assert.Equal(t, tt.wantSubtitle, model.Subtitle)
+			assert.Equal(t, tt.wantStatus, model.Status)
+			assert.Equal(t, tt.wantPane, model.HasPane)
+			assert.Equal(t, tt.wantCurrent, model.Current)
+		})
+	}
+}
+
+func TestBuildSessionListEntries(t *testing.T) {
+	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+	sessions := []entity.SessionInfo{
+		{IsCurrent: true},
+		{IsActive: true},
+		{UpdatedAt: now.Add(-time.Hour)},
+		{UpdatedAt: now.AddDate(0, 0, -1)},
+		{UpdatedAt: now.AddDate(0, 0, -2)},
+		{UpdatedAt: now.AddDate(0, 0, -8)},
+		{},
+	}
+	entries := buildSessionListEntries(sessions, now)
+	require.Len(t, entries, 12)
+	assert.Equal(t, "Open", entries[0].Header)
+	assert.Equal(t, 0, entries[1].SessionIndex)
+	assert.Equal(t, 1, entries[2].SessionIndex)
+	assert.Equal(t, "Today", entries[3].Header)
+	assert.Equal(t, "Yesterday", entries[5].Header)
+	assert.Equal(t, "This week", entries[7].Header)
+	assert.Equal(t, "Older", entries[9].Header)
+	assert.Equal(t, 5, entries[10].SessionIndex)
+	assert.Equal(t, 6, entries[11].SessionIndex, "zero-time session stays in use-case order under the existing Older header")
+
+	assert.Empty(t, buildSessionListEntries(nil, now))
+	openOnly := buildSessionListEntries(sessions[:2], now)
+	require.Len(t, openOnly, 3)
+	assert.Equal(t, "Open", openOnly[0].Header)
+}
+
+func TestSessionContentHeight(t *testing.T) {
+	for _, tt := range []struct {
+		name                   string
+		natural, max, expected int
+	}{
+		{name: "unmeasured", natural: 0, max: 100, expected: 0},
+		{name: "content fits", natural: 80, max: 100, expected: 80},
+		{name: "content clamped", natural: 140, max: 100, expected: 100},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.expected, sessionContentHeight(tt.natural, tt.max))
+		})
+	}
+}
+
+func TestSessionExpandedScrollValue(t *testing.T) {
+	for _, tt := range []struct {
+		name                             string
+		current, page, top, height, want float64
+	}{
+		{name: "already visible unchanged", current: 100, page: 200, top: 120, height: 50, want: 100},
+		{name: "below viewport scrolls minimally", current: 100, page: 200, top: 250, height: 100, want: 150},
+		{name: "above viewport aligns top", current: 100, page: 200, top: 50, height: 50, want: 50},
+		{name: "taller than viewport aligns top", current: 100, page: 200, top: 250, height: 300, want: 250},
+		{name: "invalid geometry unchanged", current: 100, page: 0, top: 250, height: 300, want: 100},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.InDelta(t, tt.want, sessionExpandedScrollValue(tt.current, tt.page, tt.top, tt.height), 0.000001)
+		})
+	}
+}
+
+func TestNewSessionDetailModel(t *testing.T) {
+	onePage := viewModelTab("one", viewModelPane("one", " One ", "https://www.one.example:443/a"))
+	twoPages := viewModelTab("two",
+		viewModelPane("two", "", "https://two.example"),
+		viewModelPane("three", "Third", "about:blank"),
+	)
+
+	tests := []struct {
+		name  string
+		state *entity.SessionState
+		want  []sessionDetailPage
+	}{
+		{name: "nil state", state: nil},
+		{name: "no panes", state: &entity.SessionState{Version: 2}},
+		{
+			name:  "single window and tab has no headings or split nodes",
+			state: &entity.SessionState{Version: 1, Tabs: []entity.TabSnapshot{twoPages}},
+			want: []sessionDetailPage{
+				{Title: "two.example", Host: "two.example", URI: "https://two.example", HasPage: true},
+				{Title: "Third", URI: "about:blank", HasPage: true},
+			},
+		},
+		{
+			name: "several windows and tabs",
+			state: &entity.SessionState{Version: 2, Windows: []entity.WindowSnapshot{
+				{Tabs: []entity.TabSnapshot{onePage, twoPages}},
+				{Tabs: []entity.TabSnapshot{onePage}},
+			}},
+			want: []sessionDetailPage{
+				{WindowHeading: "Window 1", TabHeading: "Tab 1", Title: "One", Host: "one.example", URI: "https://www.one.example:443/a", HasPage: true},
+				{TabHeading: "Tab 2", Title: "two.example", Host: "two.example", URI: "https://two.example", HasPage: true},
+				{Title: "Third", URI: "about:blank", HasPage: true},
+				{WindowHeading: "Window 2", Title: "One", Host: "one.example", URI: "https://www.one.example:443/a", HasPage: true},
+			},
+		},
+		{
+			name: "multiple windows with one tab omits tab headings",
+			state: &entity.SessionState{Version: 2, Windows: []entity.WindowSnapshot{
+				{Tabs: []entity.TabSnapshot{onePage}}, {Tabs: []entity.TabSnapshot{onePage}},
+			}},
+			want: []sessionDetailPage{
+				{WindowHeading: "Window 1", Title: "One", Host: "one.example", URI: "https://www.one.example:443/a", HasPage: true},
+				{WindowHeading: "Window 2", Title: "One", Host: "one.example", URI: "https://www.one.example:443/a", HasPage: true},
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, newSessionDetailModel(tt.state).Pages)
+		})
+	}
+}
