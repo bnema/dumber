@@ -729,13 +729,13 @@ max_exited_session_age_days = 7   # Delete sessions older than 7 days on startup
 
 ## Tab Sleep
 
-Tab sleeping applies to the CEF engine only and is off by default. When enabled, a sleeping tab reloads when shown. `keep_recent` protects the most recently used tabs, and each `never_sleep` host also covers its subdomains.
+Tab sleeping applies to the CEF engine only and is off by default. When enabled, a sleeping tab reloads when shown. `keep_recent` protects that many most recently used hidden tabs; visible tabs stay awake separately and do not count toward the limit. Each `never_sleep` host also covers its subdomains.
 
 | Key | Type | Default | Valid Values | Description |
 |-----|------|---------|--------------|-------------|
 | `tab_sleep.enabled` | bool | `false` | - | Enable tab sleeping for the CEF engine |
 | `tab_sleep.delay_minutes` | int | `30` | `1..1440` | Minutes of inactivity before a tab sleeps |
-| `tab_sleep.keep_recent` | int | `3` | `0..100` | Most recently used tabs that stay awake |
+| `tab_sleep.keep_recent` | int | `3` | `0..100` | Most recently used hidden tabs that stay awake; visible tabs do not count |
 | `tab_sleep.never_sleep` | list of strings | `[]` | Bare host names | Hosts whose tabs never sleep; subdomains are included |
 
 **Example:**

@@ -879,7 +879,7 @@ func (*SchemaProvider) getTabSleepKeys(defaults *Config) []entity.ConfigKeyInfo 
 			Key:         "tab_sleep.keep_recent",
 			Type:        "int",
 			Default:     fmt.Sprintf("%d", defaults.TabSleep.KeepRecent),
-			Description: "Number of most recently used tabs that stay awake",
+			Description: "Number of most recently used hidden tabs that stay awake; visible tabs do not count",
 			Range:       "0-100",
 			Section:     SectionTabSleep,
 		},
