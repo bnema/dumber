@@ -183,14 +183,12 @@ func sessionTopMargin(hostHeight, fallbackHeight int, marginPct float64, chromeH
 	return max(0, margin)
 }
 
-// sessionListHeightNeedsApply reports whether geometry changed since the last
-// applied size. Host and scale changes invalidate even an equal pixel height.
-func sessionListHeightNeedsApply(
-	height, width, hostWidth, hostHeight int, scale float64,
-	appliedHeight, appliedWidth, appliedHostWidth, appliedHostHeight int, appliedScale float64,
-) bool {
-	return height != appliedHeight || width != appliedWidth ||
-		hostWidth != appliedHostWidth || hostHeight != appliedHostHeight || scale != appliedScale
+// sessionListFit is the geometry behind the applied list height. The height is
+// applied again when any of it changes.
+type sessionListFit struct {
+	height, width         int
+	hostWidth, hostHeight int
+	scale                 float64
 }
 
 // sessionMaxListHeight caps the list so the whole modal fits in the window.

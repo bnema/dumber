@@ -85,14 +85,8 @@ type SessionManager struct {
 	// Hosting overlay, used to keep the modal inside the window.
 	hostOverlay       *gtk.Overlay
 	positionHandlerID uint
-	fittedWidth       int // overlay size used by the last resizeForContent
-	fittedHeight      int
 	refitPending      bool
-	appliedListHeight int
-	appliedWidth      int
-	appliedHostWidth  int
-	appliedHostHeight int
-	appliedScale      float64
+	appliedFit        sessionListFit // GTK-main-thread only: last applied geometry
 
 	onClose func()
 	onOpen  func(sessionID entity.SessionID)
@@ -103,6 +97,11 @@ type SessionManager struct {
 	uiScale float64
 	style   string
 	ctx     context.Context
+
+	// GTK-main-thread only: one opening of the modal. Hiding it cancels the
+	// icon lookups that are still waiting.
+	openingCtx    context.Context
+	cancelOpening context.CancelFunc
 }
 
 // SessionManagerConfig holds configuration for creating a SessionManager.
@@ -186,7 +185,6 @@ func (sm *SessionManager) Show(ctx context.Context) {
 		return
 	}
 	sm.visible = true
-	sm.resetAppliedListHeightLocked()
 	sm.openingCount++
 	sm.sessions = nil
 	sm.selectedIndex = -1
@@ -194,6 +192,8 @@ func (sm *SessionManager) Show(ctx context.Context) {
 	sm.selectionRevision++
 	sm.mu.Unlock()
 
+	sm.openingCtx, sm.cancelOpening = context.WithCancel(sm.ctx)
+	sm.appliedFit = sessionListFit{}
 	sm.resizeAndCenter()
 	sm.outerBox.SetVisible(true)
 	sm.startSessionLoad(sessionLoadRequest{fresh: true})
@@ -207,12 +207,12 @@ func (sm *SessionManager) Hide(ctx context.Context) {
 	log := logging.FromContext(ctx)
 	log.Debug().Msg("hiding session manager")
 	sm.cancelScrollTick()
+	sm.endOpening()
 	sm.mu.Lock()
 	wasVisible := sm.visible
 	sm.visible = false
 	sm.invalidateLoadLocked()
 	sm.clearSessionListLocked()
-	sm.resetAppliedListHeightLocked()
 	sm.mu.Unlock()
 	if !wasVisible {
 		return
@@ -257,7 +257,6 @@ func (sm *SessionManager) SetUIScale(scale float64) {
 		return
 	}
 	sm.uiScale = scale
-	sm.resetAppliedListHeight()
 	sm.resizeAndCenter()
 	if sm.IsVisible() {
 		sm.mu.RLock()
@@ -270,7 +269,9 @@ func (sm *SessionManager) SetUIScale(scale float64) {
 	}
 }
 
-func (sm *SessionManager) requestedDimensions() (width, marginTop int) {
+// requestedDimensions returns the modal width and top margin, and the height of
+// everything in the modal except the list.
+func (sm *SessionManager) requestedDimensions() (width, marginTop, chrome int) {
 	width, _ = CalculateModalDimensionsWithScale(nil, SessionManagerSizeDefaults, sm.uiScale)
 	hostWidth, hostHeight := 0, 0
 	if sm.hostOverlay != nil {
@@ -278,9 +279,10 @@ func (sm *SessionManager) requestedDimensions() (width, marginTop int) {
 		hostHeight = sm.hostOverlay.GetAllocatedHeight()
 		width = sessionModalWidth(width, hostWidth, ScaleValue(sessionSideGap, sm.uiScale))
 	}
+	chrome = sm.chromeHeight(width)
 	marginTop = sessionTopMargin(hostHeight, SessionManagerSizeDefaults.FallbackHeight,
-		SessionManagerSizeDefaults.TopMarginPct, sm.chromeHeight(width), ScaleValue(DefaultRowHeights.Standard, sm.uiScale))
-	return width, marginTop
+		SessionManagerSizeDefaults.TopMarginPct, chrome, ScaleValue(DefaultRowHeights.Standard, sm.uiScale))
+	return width, marginTop, chrome
 }
 
 func (sm *SessionManager) chromeHeight(width int) int {
@@ -303,25 +305,19 @@ func (sm *SessionManager) clearSessionListLocked() {
 	sm.sessionRows = make(map[entity.SessionID]*sessionRowRefs)
 }
 
-func (sm *SessionManager) resetAppliedListHeight() {
-	sm.mu.Lock()
-	defer sm.mu.Unlock()
-	sm.resetAppliedListHeightLocked()
-}
-
-func (sm *SessionManager) resetAppliedListHeightLocked() {
-	sm.appliedListHeight = 0
-	sm.appliedWidth = 0
-	sm.appliedHostWidth = 0
-	sm.appliedHostHeight = 0
-	sm.appliedScale = 0
+// endOpening stops the background icon lookups of the current opening.
+func (sm *SessionManager) endOpening() {
+	if sm.cancelOpening != nil {
+		sm.cancelOpening()
+		sm.cancelOpening = nil
+	}
 }
 
 func (sm *SessionManager) resizeAndCenter() {
 	if sm.outerBox == nil || sm.mainBox == nil {
 		return
 	}
-	width, marginTop := sm.requestedDimensions()
+	width, marginTop, _ := sm.requestedDimensions()
 	sm.mainBox.SetSizeRequest(width, -1)
 	sm.outerBox.SetMarginTop(marginTop)
 }
@@ -716,7 +712,7 @@ func (sm *SessionManager) followHostSize() {
 	}
 	cb := func(_ gtk.Overlay, widgetPtr uintptr, _ *uintptr) bool {
 		if sm.outerBox == nil || widgetPtr != sm.outerBox.GoPointer() || sm.refitPending ||
-			(sm.hostOverlay.GetAllocatedWidth() == sm.fittedWidth && sm.hostOverlay.GetAllocatedHeight() == sm.fittedHeight) {
+			(sm.hostOverlay.GetAllocatedWidth() == sm.appliedFit.hostWidth && sm.hostOverlay.GetAllocatedHeight() == sm.appliedFit.hostHeight) {
 			return false
 		}
 		sm.refitPending = true
@@ -740,30 +736,23 @@ func (sm *SessionManager) resizeForContent() {
 	if sm.outerBox == nil || sm.scrolledWindow == nil || sm.listBox == nil {
 		return
 	}
-	width, marginTop := sm.requestedDimensions()
+	width, marginTop, chrome := sm.requestedDimensions()
 	contentHeight := MeasureWidgetHeight(&sm.listBox.Widget, width)
 	maxHeight := SessionManagerListDefaults.MaxVisibleRows*ScaleValue(DefaultRowHeights.Standard, sm.uiScale) +
 		ScaleValue(DefaultRowHeights.Divider, sm.uiScale)
-	hostWidth, hostHeight := 0, 0
+	fit := sessionListFit{width: width, scale: sm.uiScale}
 	if sm.hostOverlay != nil {
-		hostWidth = sm.hostOverlay.GetAllocatedWidth()
-		hostHeight = sm.hostOverlay.GetAllocatedHeight()
-		sm.fittedWidth = hostWidth
-		sm.fittedHeight = hostHeight
-		chrome := marginTop + sm.chromeHeight(width)
-		maxHeight = sessionMaxListHeight(maxHeight, hostHeight, chrome, ScaleValue(DefaultRowHeights.Standard, sm.uiScale))
+		fit.hostWidth = sm.hostOverlay.GetAllocatedWidth()
+		fit.hostHeight = sm.hostOverlay.GetAllocatedHeight()
+		maxHeight = sessionMaxListHeight(maxHeight, fit.hostHeight, marginTop+chrome, ScaleValue(DefaultRowHeights.Standard, sm.uiScale))
 	}
-	contentHeight = sessionContentHeight(contentHeight, maxHeight)
-	if sessionListHeightNeedsApply(contentHeight, width, hostWidth, hostHeight, sm.uiScale,
-		sm.appliedListHeight, sm.appliedWidth, sm.appliedHostWidth, sm.appliedHostHeight, sm.appliedScale) {
-		SetScrolledWindowHeight(sm.scrolledWindow, contentHeight)
-		sm.outerBox.QueueResize()
-		sm.appliedListHeight = contentHeight
-		sm.appliedWidth = width
-		sm.appliedHostWidth = hostWidth
-		sm.appliedHostHeight = hostHeight
-		sm.appliedScale = sm.uiScale
+	fit.height = sessionContentHeight(contentHeight, maxHeight)
+	if fit == sm.appliedFit {
+		return
 	}
+	sm.appliedFit = fit
+	SetScrolledWindowHeight(sm.scrolledWindow, fit.height)
+	sm.outerBox.QueueResize()
 }
 
 func (sm *SessionManager) createDividerRow(text string) *gtk.ListBoxRow {
@@ -794,7 +783,7 @@ func (sm *SessionManager) createPageIcon(uri string) *gtk.Image {
 	image.SetPixelSize(ScaleValue(sessionPageIconSize, sm.uiScale))
 	image.AddCssClass("session-favicon")
 	if sm.favicons != nil {
-		loadFaviconInto(sm.ctx, sm.favicons(), image, uri)
+		loadFaviconInto(sm.openingCtx, sm.favicons(), image, uri)
 	}
 	return image
 }
@@ -976,8 +965,6 @@ func (sm *SessionManager) restoreExpandedSession(sessionID entity.SessionID) {
 	}
 	refs := sm.sessionRows[sessionID]
 	info := sm.sessions[index]
-	selectedID := sm.selectedSessionIDLocked()
-	selected := sm.sessionRows[selectedID]
 	sm.mu.Unlock()
 	if refs == nil || refs.details == nil {
 		return
@@ -989,9 +976,7 @@ func (sm *SessionManager) restoreExpandedSession(sessionID entity.SessionID) {
 	refs.details.SetVisible(true)
 	sm.resizeForContent()
 	// The expanded session may not be the selected one: follow the selection.
-	if selected != nil {
-		sm.keepRowVisibleAfterLayout(selectedID, selected.row)
-	}
+	sm.keepSelectedRowVisibleAfterLayout()
 }
 
 func (sm *SessionManager) toggleExpanded() {
@@ -1240,6 +1225,7 @@ func (sm *SessionManager) finishDelete(err error, request sessionLoadRequest, op
 // Destroy cleans up session manager resources. It is safe to call repeatedly.
 func (sm *SessionManager) Destroy() {
 	sm.cancelScrollTick()
+	sm.endOpening()
 	sm.mu.Lock()
 	if sm.destroyed {
 		sm.mu.Unlock()
@@ -1249,7 +1235,6 @@ func (sm *SessionManager) Destroy() {
 	sm.visible = false
 	sm.invalidateLoadLocked()
 	sm.clearSessionListLocked()
-	sm.sessionRows = nil
 	sm.retainedCallbacks = nil
 	outerBox := sm.outerBox
 	sm.outerBox = nil

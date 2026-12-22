@@ -148,7 +148,8 @@ func (a *FaviconAdapter) GetOrFetch(ctx context.Context, pageURL string, callbac
 // Load is GetOrFetch for lists of pages: database and disk lookups run in the
 // background, a few at a time, so many icons never block the GTK thread.
 // Call it from the GTK thread. A less specific texture already in memory is
-// delivered first, so the callback may be invoked several times.
+// delivered first, so the callback may be invoked several times. Canceling ctx
+// drops the lookup and its result.
 func (a *FaviconAdapter) Load(ctx context.Context, pageURL string, callback func(*gdk.Texture)) {
 	if callback == nil || a.deliverImmediate(ctx, pageURL, callback) {
 		return
@@ -157,14 +158,22 @@ func (a *FaviconAdapter) Load(ctx context.Context, pageURL string, callback func
 		callback(texture)
 	}
 	go func() {
-		a.lookupSlots <- struct{}{}
+		select {
+		case a.lookupSlots <- struct{}{}:
+		case <-ctx.Done():
+			return
+		}
 		var stored storedFavicon
 		// A lookup for the same page may have finished while this one waited.
-		if _, _, exact := a.getTextureForURL(pageURL); !exact {
+		if _, _, exact := a.getTextureForURL(pageURL); !exact && ctx.Err() == nil {
 			stored = a.lookupStored(ctx, pageURL)
 		}
 		<-a.lookupSlots
-		a.runOnGTK(func() { a.deliver(ctx, pageURL, stored, callback) })
+		a.runOnGTK(func() {
+			if ctx.Err() == nil {
+				a.deliver(ctx, pageURL, stored, callback)
+			}
+		})
 	}()
 }
 

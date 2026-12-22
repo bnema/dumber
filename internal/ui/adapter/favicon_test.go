@@ -187,11 +187,11 @@ func TestFaviconAdapterLoadLooksUpStoredIconsInBackground(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		const pages = 3 * maxConcurrentLookups
 		release := make(chan struct{})
-		var running, peak atomic.Int32
+		var running atomic.Int32
 		resolver := portmocks.NewMockFaviconResolver(t)
 		resolver.EXPECT().Resolve(mock.Anything, mock.Anything, 0, mock.Anything).RunAndReturn(
 			func(context.Context, string, int, port.FaviconResolveOptions) (*port.ResolvedFavicon, error) {
-				peak.Store(max(peak.Load(), running.Add(1)))
+				running.Add(1)
 				<-release
 				running.Add(-1)
 				return nil, nil
@@ -221,9 +221,6 @@ func TestFaviconAdapterLoadLooksUpStoredIconsInBackground(t *testing.T) {
 
 		close(release)
 		synctest.Wait()
-		if got := peak.Load(); got != maxConcurrentLookups {
-			t.Fatalf("peak concurrent lookups = %d, want %d", got, maxConcurrentLookups)
-		}
 		if calls != pages {
 			t.Fatal("results must only be delivered on the GTK thread")
 		}
@@ -232,6 +229,36 @@ func TestFaviconAdapterLoadLooksUpStoredIconsInBackground(t *testing.T) {
 		}
 		if calls != 2*pages {
 			t.Fatalf("callbacks = %d, want %d after GTK delivery", calls, 2*pages)
+		}
+	})
+}
+
+func TestFaviconAdapterLoadStopsWhenCanceled(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const pages = 3 * maxConcurrentLookups
+		resolver := portmocks.NewMockFaviconResolver(t)
+		// Only the lookups already running reach the resolver.
+		resolver.EXPECT().Resolve(mock.Anything, mock.Anything, 0, mock.Anything).RunAndReturn(
+			func(ctx context.Context, _ string, _ int, _ port.FaviconResolveOptions) (*port.ResolvedFavicon, error) {
+				<-ctx.Done()
+				return nil, ctx.Err()
+			}).Times(maxConcurrentLookups)
+		adapter := NewFaviconAdapterWithResolver(nil, resolver, nil, FaviconAdapterConfig{})
+		gtkQueue := make(chan func(), pages)
+		adapter.runOnGTK = func(fn func()) { gtkQueue <- fn }
+
+		ctx, cancel := context.WithCancel(t.Context())
+		for i := range pages {
+			adapter.Load(ctx, fmt.Sprintf("https://example.com/page/%d", i), func(*gdk.Texture) {
+				t.Error("a canceled lookup must not deliver")
+			})
+		}
+		synctest.Wait()
+		cancel()
+		synctest.Wait()
+		close(gtkQueue)
+		for fn := range gtkQueue {
+			fn()
 		}
 	})
 }

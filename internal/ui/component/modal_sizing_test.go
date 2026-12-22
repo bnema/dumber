@@ -417,7 +417,7 @@ func TestOmniboxRequestedDimensions_UsesScale(t *testing.T) {
 
 func TestSessionManagerRequestedDimensions_UsesScale(t *testing.T) {
 	sm := &SessionManager{uiScale: 1.5}
-	w, m := sm.requestedDimensions()
+	w, m, _ := sm.requestedDimensions()
 	assert.Equal(t, 798, w)
 	assert.Equal(t, int(float64(SessionManagerSizeDefaults.FallbackHeight)*SessionManagerSizeDefaults.TopMarginPct), m)
 }

@@ -64,18 +64,6 @@ func TestSessionTopMargin(t *testing.T) {
 	}
 }
 
-func TestSessionListHeightNeedsApply(t *testing.T) {
-	base := func() bool {
-		return sessionListHeightNeedsApply(200, 700, 1000, 800, 1.5, 200, 700, 1000, 800, 1.5)
-	}
-	assert.False(t, base(), "identical geometry does not reapply")
-	assert.True(t, sessionListHeightNeedsApply(201, 700, 1000, 800, 1.5, 200, 700, 1000, 800, 1.5), "content height changed")
-	assert.True(t, sessionListHeightNeedsApply(200, 701, 1000, 800, 1.5, 200, 700, 1000, 800, 1.5), "modal width changed")
-	assert.True(t, sessionListHeightNeedsApply(200, 700, 1001, 800, 1.5, 200, 700, 1000, 800, 1.5), "host width changed")
-	assert.True(t, sessionListHeightNeedsApply(200, 700, 1000, 801, 1.5, 200, 700, 1000, 800, 1.5), "host height changed")
-	assert.True(t, sessionListHeightNeedsApply(200, 700, 1000, 800, 2, 200, 700, 1000, 800, 1.5), "scale changed")
-}
-
 func TestSessionMaxListHeight(t *testing.T) {
 	assert.Equal(t, 330, sessionMaxListHeight(330, 0, 200, 50), "unknown window height keeps the budget")
 	assert.Equal(t, 330, sessionMaxListHeight(330, 1000, 200, 50), "tall window keeps the budget")
