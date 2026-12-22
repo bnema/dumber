@@ -414,7 +414,8 @@ func (o *Omnibox) SetUIScale(scale float64) {
 	}
 	width, _ := o.requestedDimensions()
 	o.mainBox.SetSizeRequest(width, -1)
-	if o.listBox != nil {
+	// A hidden omnibox has no rows; Show builds them at the new scale.
+	if o.listBox != nil && o.IsVisible() {
 		// Rebuilding clears the selected GTK row, which resets
 		// selectedIndex to -1 via the row-selected callback. Snapshot
 		// and restore the selection so keyboard selection and ghost

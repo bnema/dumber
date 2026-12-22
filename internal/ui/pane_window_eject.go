@@ -29,7 +29,7 @@ func (a *App) cleanupEjectTargetWindow(bw *browserWindow) {
 				continue
 			}
 			delete(a.windowForTab, tab.ID)
-			delete(a.workspaceViews, tab.ID)
+			a.dropWorkspaceView(tab.ID)
 			if a.tabs != nil {
 				a.tabs.Remove(tab.ID)
 			}
