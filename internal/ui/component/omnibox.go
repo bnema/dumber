@@ -423,7 +423,7 @@ func (o *Omnibox) SetUIScale(scale float64) {
 		selected := o.selectedIndex
 		o.mu.RUnlock()
 		o.rebuildList()
-		if selected >= 0 && o.listBox.GetRowAtIndex(selected) != nil {
+		if selected >= 0 && borrowedRowAt(o.listBox, selected) != nil {
 			o.selectIndex(selected)
 		}
 	}
@@ -978,6 +978,7 @@ func (o *Omnibox) handleListHoverSelection(y float64) {
 	if row == nil {
 		return
 	}
+	row.Unref() // the list keeps the row alive
 
 	index := listBoxRowIndex(row)
 	if index < 0 || index == selectedIndex {
@@ -1997,27 +1998,27 @@ func (o *Omnibox) rebuildList() {
 		for i, b := range bangSuggestions {
 			row := o.createBangRow(b, i)
 			if row != nil {
-				o.listBox.Append(&row.Widget)
+				appendOwnedRow(o.listBox, row)
 			}
 		}
 	} else if mode == ViewModeHistory {
 		for i, s := range suggestions {
 			row := o.createSuggestionRow(s, i)
 			if row != nil {
-				o.listBox.Append(&row.Widget)
+				appendOwnedRow(o.listBox, row)
 			}
 		}
 	} else {
 		for i, f := range favorites {
 			row := o.createFavoriteRow(f, i)
 			if row != nil {
-				o.listBox.Append(&row.Widget)
+				appendOwnedRow(o.listBox, row)
 			}
 		}
 	}
 
 	// Schedule measurement if not yet cached and we have rows
-	if !o.measuredHeights.valid && o.listBox.GetRowAtIndex(0) != nil {
+	if !o.measuredHeights.valid && borrowedRowAt(o.listBox, 0) != nil {
 		var cb glib.SourceFunc = func(uintptr) bool {
 			if o.parentOverlay == nil {
 				return false
@@ -2074,6 +2075,7 @@ func clearBoxChildren(box *gtk.Box) {
 	for child := box.GetFirstChild(); child != nil; {
 		next := child.GetNextSibling()
 		box.Remove(child)
+		child.Unref()
 		child = next
 	}
 }
@@ -2085,12 +2087,13 @@ func (o *Omnibox) syncFavoriteStarSlot(slot *gtk.Box, showFavoriteStar bool) {
 	clearBoxChildren(slot)
 	if showFavoriteStar {
 		if star := o.createFavoriteStarIcon(); star != nil {
-			slot.Append(&star.Widget)
+			appendOwned(slot, &star.Widget)
 		}
 	}
 	slot.SetVisible(showFavoriteStar)
 }
 
+// favoriteStarSlotForRow returns the row's star slot, borrowed from the row.
 func favoriteStarSlotForRow(row *gtk.ListBoxRow) *gtk.Box {
 	if row == nil {
 		return nil
@@ -2099,10 +2102,15 @@ func favoriteStarSlotForRow(row *gtk.ListBoxRow) *gtk.Box {
 	if hbox == nil {
 		return nil
 	}
-	for child := hbox.GetFirstChild(); child != nil; child = child.GetNextSibling() {
+	defer hbox.Unref()
+	for child := hbox.GetFirstChild(); child != nil; {
 		if child.HasCssClass(favoriteStarSlotClass) {
+			child.Unref()
 			return gtk.BoxNewFromInternalPtr(child.GoPointer())
 		}
+		next := child.GetNextSibling()
+		child.Unref()
+		child = next
 	}
 	return nil
 }
@@ -2132,7 +2140,7 @@ func (o *Omnibox) appendSuggestionTitleAndURL(textBox *gtk.Box, title, displayUR
 		titleLabel.AddCssClass("omnibox-suggestion-title")
 		titleLabel.SetHalign(gtk.AlignStartValue)
 		titleLabel.SetEllipsize(pango.EllipsizeEndValue)
-		textBox.Append(&titleLabel.Widget)
+		appendOwned(textBox, &titleLabel.Widget)
 	}
 
 	if title != "" && title != displayURL {
@@ -2142,7 +2150,7 @@ func (o *Omnibox) appendSuggestionTitleAndURL(textBox *gtk.Box, title, displayUR
 			urlLabel.AddCssClass("omnibox-suggestion-url")
 			urlLabel.SetHalign(gtk.AlignStartValue)
 			urlLabel.SetEllipsize(pango.EllipsizeEndValue)
-			textBox.Append(&urlLabel.Widget)
+			appendOwned(textBox, &urlLabel.Widget)
 		}
 	}
 }
@@ -2153,7 +2161,7 @@ func (o *Omnibox) appendFavoriteStarAndShortcut(hbox *gtk.Box, showFavoriteStar 
 		starSlot.AddCssClass(favoriteStarSlotClass)
 		starSlot.SetValign(gtk.AlignCenterValue)
 		o.syncFavoriteStarSlot(starSlot, showFavoriteStar)
-		hbox.Append(&starSlot.Widget)
+		appendOwned(hbox, &starSlot.Widget)
 	}
 
 	const maxShortcutIndex = 9
@@ -2172,7 +2180,7 @@ func (o *Omnibox) appendFavoriteStarAndShortcut(hbox *gtk.Box, showFavoriteStar 
 	}
 	shortcutLabel.AddCssClass("omnibox-shortcut-badge")
 	shortcutLabel.SetValign(gtk.AlignCenterValue)
-	hbox.Append(&shortcutLabel.Widget)
+	appendOwned(hbox, &shortcutLabel.Widget)
 }
 
 // createRowWithFavicon creates a ListBoxRow with favicon, title, URL, and shortcut badge.
@@ -2197,6 +2205,7 @@ func (o *Omnibox) createRowWithFaviconURL(
 	const rowSpacing = 8
 	hbox := gtk.NewBox(gtk.OrientationHorizontalValue, rowSpacing)
 	if hbox == nil {
+		row.Unref()
 		return nil
 	}
 	hbox.SetHexpand(true)
@@ -2204,12 +2213,14 @@ func (o *Omnibox) createRowWithFaviconURL(
 	// Favicon image (vertically centered)
 	if favicon := o.createFaviconImage(faviconURL, fallbackIcon); favicon != nil {
 		favicon.SetValign(gtk.AlignCenterValue)
-		hbox.Append(&favicon.Widget)
+		appendOwned(hbox, &favicon.Widget)
 	}
 
 	// Vertical box for title + URL
 	textBox := gtk.NewBox(gtk.OrientationVerticalValue, 2)
 	if textBox == nil {
+		hbox.Unref()
+		row.Unref()
 		return nil
 	}
 	textBox.SetHexpand(true)
@@ -2217,10 +2228,10 @@ func (o *Omnibox) createRowWithFaviconURL(
 
 	o.appendSuggestionTitleAndURL(textBox, title, displayURL)
 
-	hbox.Append(&textBox.Widget)
+	appendOwned(hbox, &textBox.Widget)
 	o.appendFavoriteStarAndShortcut(hbox, showFavoriteStar, index)
 
-	row.SetChild(&hbox.Widget)
+	setOwnedRowChild(row, &hbox.Widget)
 	return row
 }
 
@@ -2260,7 +2271,7 @@ func (o *Omnibox) selectIndex(index int) {
 
 	// Note: Don't hold mutex when calling SelectRow - it triggers rowSelectedCb
 	// which also acquires the mutex, causing deadlock
-	row := o.listBox.GetRowAtIndex(index)
+	row := borrowedRowAt(o.listBox, index)
 	if row != nil {
 		o.listBox.SelectRow(row)
 		return
@@ -2277,7 +2288,7 @@ func (o *Omnibox) scrollSelectionIntoView(index int) {
 	if o.scrolledWin == nil || o.listBox == nil {
 		return
 	}
-	row := o.listBox.GetRowAtIndex(index)
+	row := borrowedRowAt(o.listBox, index)
 	if row == nil {
 		return
 	}
@@ -2618,7 +2629,7 @@ func (o *Omnibox) toggleFavorite() {
 // updateRowFavoriteIndicator updates a single row's favorite indicator CSS class.
 // Must be called from GTK main thread (via glib.IdleAdd).
 func (o *Omnibox) updateRowFavoriteIndicator(index int, expectedURL string, isFavorite bool) {
-	row := o.listBox.GetRowAtIndex(index)
+	row := borrowedRowAt(o.listBox, index)
 	if row == nil {
 		return
 	}
@@ -2648,6 +2659,7 @@ func (o *Omnibox) updateRowFavoriteIndicator(index int, expectedURL string, isFa
 	if child := row.GetChild(); child != nil {
 		child.QueueDraw()
 		child.Show()
+		child.Unref()
 	}
 	row.QueueDraw()
 	row.Show()
@@ -3012,6 +3024,7 @@ func (o *Omnibox) Destroy() {
 
 	o.mu.Lock()
 	o.visible = false
+	o.insertCompletion = false // no ghost text while the rows are removed
 	o.mu.Unlock()
 
 	o.parentOverlay = nil
@@ -3023,6 +3036,9 @@ func (o *Omnibox) Destroy() {
 	}
 
 	if o.outerBox != nil {
+		if o.listBox != nil {
+			o.listBox.RemoveAll()
+		}
 		o.outerBox.Unparent()
 		o.outerBox = nil
 	}
@@ -3063,7 +3079,7 @@ func (o *Omnibox) measureComponentHeights(forWidth int) bool {
 
 	// Measure first row if it exists
 	var rowH int
-	if row := o.listBox.GetRowAtIndex(0); row != nil {
+	if row := borrowedRowAt(o.listBox, 0); row != nil {
 		rowH = measureWidgetHeight(&row.Widget, forWidth)
 	}
 
