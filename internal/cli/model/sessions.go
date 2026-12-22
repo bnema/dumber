@@ -580,8 +580,8 @@ func (m SessionsModel) renderSessionDetails(info entity.SessionInfo) string {
 	t := m.theme
 	var b strings.Builder
 
-	windows := info.State.WindowSnapshots()
-	if len(windows) == 0 {
+	// ActivePane falls back to any page, so nil means the session has none.
+	if info.State.ActivePane() == nil {
 		b.WriteString(t.Subtle.Render("      No saved pages"))
 		return b.String()
 	}
@@ -591,6 +591,7 @@ func (m SessionsModel) renderSessionDetails(info entity.SessionInfo) string {
 	leafStyle := lipgloss.NewStyle().Foreground(t.Muted)
 
 	const indent = "      "
+	windows := info.State.WindowSnapshots()
 	for i := range windows {
 		prefix := indent
 		// A window level is only useful when the session has several windows.

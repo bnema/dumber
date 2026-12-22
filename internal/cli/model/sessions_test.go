@@ -71,12 +71,19 @@ func TestRenderSessionDetails_WithoutPages(t *testing.T) {
 	m := NewSessionsModel(context.Background(), theme, SessionsModelConfig{})
 
 	require.Contains(t, m.renderSessionDetails(entity.SessionInfo{}), "No saved pages")
+	emptyWindows := &entity.SessionState{Version: entity.SessionStateVersion, Windows: make([]entity.WindowSnapshot, 2)}
+	details := m.renderSessionDetails(entity.SessionInfo{State: emptyWindows})
+	require.Contains(t, details, "No saved pages")
+	require.NotContains(t, details, "Window 1")
 }
 
 func testSessionInfo(id string, tabCount int) entity.SessionInfo {
 	tabs := make([]entity.TabSnapshot, 0, tabCount)
 	for i := range tabCount {
-		tabs = append(tabs, entity.TabSnapshot{Name: fmt.Sprintf("Tab %d", i+1)})
+		tabs = append(tabs, entity.TabSnapshot{
+			Name:      fmt.Sprintf("Tab %d", i+1),
+			Workspace: entity.WorkspaceSnapshot{Root: &entity.PaneNodeSnapshot{Pane: &entity.PaneSnapshot{Title: "Page"}}},
+		})
 	}
 
 	return entity.SessionInfo{
@@ -87,7 +94,7 @@ func testSessionInfo(id string, tabCount int) entity.SessionInfo {
 		},
 		State:     &entity.SessionState{Tabs: tabs},
 		TabCount:  tabCount,
-		PaneCount: 0,
+		PaneCount: tabCount,
 		UpdatedAt: time.Now(),
 	}
 }
