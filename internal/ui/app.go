@@ -150,6 +150,14 @@ type App struct {
 	// Floating pane sessions keyed by tab and profile session ID.
 	floatingSessions floatingSessionRegistry
 
+	// Tab sleeping is driven on the GTK thread. Timer functions are injectable
+	// so tests never need a GLib main loop.
+	tabSleepUC             *usecase.TabSleepUseCase
+	tabSleepTimerTag       uint
+	tabSleepTimerCallback  *glib.SourceFunc
+	startTabSleepTimerFunc func(context.Context) uint
+	stopTabSleepTimerFunc  func(uint)
+
 	// Engine
 	engine port.Engine
 
@@ -217,6 +225,7 @@ func New(deps *Dependencies) (*App, error) {
 		instanceWindows:  make(map[string]string),
 		vimModePolicyUC:  usecase.NewVimModePolicyUseCase(),
 		vimNavigationUC:  usecase.NewVimNavigationUseCase(),
+		tabSleepUC:       usecase.NewTabSleepUseCase(nil),
 		dispatchOnMainThread: func(label string, fn func()) syncdispatch.SyncDispatchResult {
 			if fn != nil {
 				fn()
@@ -437,6 +446,7 @@ func (a *App) onActivate(ctx context.Context) {
 	a.subscribeResidencyQuiescence()
 	a.createInitialTab(ctx)
 	a.finalizeActivation(ctx)
+	a.syncTabSleepTimer(ctx)
 }
 
 func (a *App) applyGTKColorSchemePreference(ctx context.Context) {
@@ -3135,6 +3145,7 @@ func (a *App) onShutdown(ctx context.Context) {
 	log := logging.FromContext(ctx)
 	log.Debug().Msg("GTK application shutting down")
 	a.shutdownStarted.Store(true)
+	a.stopTabSleepTimer()
 
 	// Stop relay admission before snapshot/update teardown so no new work
 	// starts while persistence drains. Admitted leases keep their sockets
@@ -4020,6 +4031,7 @@ func (a *App) createWorkspaceView(ctx context.Context, tab *entity.Tab) {
 	}
 
 	// Attach to content area
+	a.noteTabShown(ctx, tab.ID)
 	wsView := a.workspaceViews[tab.ID]
 	if wsView != nil && target != nil && target.mainWindow != nil {
 		widget := wsView.Widget()
@@ -4236,6 +4248,7 @@ func (a *App) switchWorkspaceView(ctx context.Context, tabID entity.TabID) {
 
 	// Swap content (MainWindow.SetContent now properly removes old content).
 	// Active tab state is managed by TabList.SetActive; no per-window field needed.
+	a.noteTabShown(ctx, tabID)
 	if target := a.browserWindowForTab(tabID); target != nil && target.mainWindow != nil {
 		target.mainWindow.SetContent(gtkWidget)
 		if target.keyboardHandler != nil {
@@ -4417,6 +4430,7 @@ func (a *App) applyRuntimeConfigChange(ctx context.Context, snapshot entity.Runt
 		a.runtimeConfig = newRuntimeConfigState(nil)
 	}
 	a.runtimeConfig.Update(snapshot)
+	a.syncTabSleepTimer(ctx)
 	a.modeLegend.configReloaded(snapshot.UI.Workspace.Styling.ModeLegendCollapsed)
 	if a.contentCoord != nil {
 		a.contentCoord.UpdatePopupConfig(snapshot.UI.Workspace.BrowsingContexts)

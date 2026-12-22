@@ -3,6 +3,7 @@ package content
 import (
 	"context"
 
+	"bnema.dev/dumber/internal/application/port"
 	"bnema.dev/dumber/internal/domain/entity"
 	"bnema.dev/dumber/internal/logging"
 	"bnema.dev/dumber/internal/ui/component"
@@ -40,6 +41,55 @@ func (c *Coordinator) SleepWorkspace(ctx context.Context, ws *entity.Workspace, 
 		c.sleepingPanes[pane.ID] = pane.URI
 		c.sleepMu.Unlock()
 	}
+}
+
+// WorkspaceSleepBlocker returns the first reason a workspace must stay awake.
+// Live views without SleepCapable are conservatively treated as unknown.
+func (c *Coordinator) WorkspaceSleepBlocker(ws *entity.Workspace) port.SleepBlocker {
+	if ws == nil {
+		return port.SleepBlockerNone
+	}
+	pm := c.ensurePopupManager()
+	for _, pane := range ws.AllPanes() {
+		if pane == nil {
+			continue
+		}
+		wv := c.GetWebView(pane.ID)
+		if wv != nil && !wv.IsDestroyed() {
+			capable, ok := wv.(port.SleepCapable)
+			if !ok {
+				return port.SleepBlockerUnknown
+			}
+			if blocker := capable.SleepBlocker(); blocker != port.SleepBlockerNone {
+				return blocker
+			}
+		}
+		if popupManagerHasPendingForPane(pm, pane.ID) {
+			return port.SleepBlockerPopup
+		}
+	}
+	return port.SleepBlockerNone
+}
+
+func popupManagerHasPendingForPane(pm *popupManager, paneID entity.PaneID) bool {
+	pm.mu.RLock()
+	defer pm.mu.RUnlock()
+	for _, pending := range pm.pendingPopups {
+		if pending != nil && pending.ParentPaneID == paneID {
+			return true
+		}
+	}
+	for _, pending := range pm.deferredPopups {
+		if pending != nil && pending.ParentPaneID == paneID {
+			return true
+		}
+	}
+	for _, pending := range pm.popupOAuth {
+		if pending != nil && pending.ParentPaneID == paneID {
+			return true
+		}
+	}
+	return false
 }
 
 func (c *Coordinator) forgetSleepingPane(paneID entity.PaneID) {

@@ -47,6 +47,9 @@ func (a *App) reuseRelayPane(ctx context.Context, url string) bool {
 		return false
 	}
 
+	// A relay may target a sleeping tab; recreate its WebView before navigating.
+	a.wakeTab(ctx, tab)
+
 	// Reload the URL first: when the pane cannot be navigated, fall back to
 	// creating a fresh pane instead of focusing a dead one.
 	if err := a.navCoord.NavigateWebView(ctx, url, paneID, a.contentCoord.GetWebView(paneID)); err != nil {

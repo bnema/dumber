@@ -258,6 +258,7 @@ func TestSleepWorkspace_AttachToWorkspaceWakesWithLoadingSkeleton(t *testing.T) 
 func newSleepTestCoordinator() *Coordinator {
 	coordinator := newRevealTestCoordinator()
 	coordinator.sleepingPanes = make(map[entity.PaneID]string)
+	coordinator.popups = newPopupManager()
 	return coordinator
 }
 
