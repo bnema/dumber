@@ -14,7 +14,8 @@ import (
 
 const mainThreadTimeout = 30 * time.Second
 
-// RequireDisplay initializes GTK, or skips the test when no display is available.
+// RequireDisplay initializes GTK. Without a display it skips the test, or fails it
+// with DUMBER_REQUIRE_DISPLAY=1.
 func RequireDisplay(t *testing.T) {
 	t.Helper()
 	if !gtk.InitCheck() || gdk.DisplayGetDefault() == nil {
@@ -32,8 +33,8 @@ func SkipNoDisplay(t *testing.T, reason string) {
 	t.Skip(reason)
 }
 
-// RunOnMain runs fn on the GTK main context and waits for it. It skips the test
-// when no display is available. As fn may run on another goroutine, use assert
+// RunOnMain runs fn on the GTK main context and waits for it. It needs a display,
+// see RequireDisplay. As fn may run on another goroutine, use assert
 // rather than require inside it. The timeout only covers a main context owned by
 // another thread: otherwise fn runs right here and nothing can interrupt it.
 func RunOnMain(t *testing.T, fn func()) {

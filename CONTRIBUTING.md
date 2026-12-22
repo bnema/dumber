@@ -31,7 +31,7 @@ git push origin my-fix
 
 **Go code:**
 1. Run `make lint` and fix any issues
-2. Run `make test` and ensure tests pass. For UI changes, run `make test-headless`: it also runs the tests that open windows, on an invisible screen (needs `neferwl`)
+2. Run `make test` and ensure tests pass. For UI changes, run `make test-headless`: it also runs the tests that open windows, on an invisible screen. It needs [NeferWL](https://git.bnema.dev/neferwl) 0.21 or later, `dbus-run-session` and Vulkan (`vulkan-swrast` on Arch without a GPU)
 3. Run `go fmt` on any Go code changes
 
 **Systemviews assets:**

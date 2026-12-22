@@ -136,16 +136,18 @@ mocks: ## Generate mock implementations with the pinned mockery
 	@echo "Mock generation complete"
 
 # Testing
+TEST_COMMAND=env GOFLAGS=-mod=mod go test -v
+
 test: ## Run tests
 	@echo "Running tests..."
-	GOFLAGS=-mod=mod go test -v ./...
+	$(TEST_COMMAND) ./...
 
 # puregotk turns addresses returned by GTK back into Go pointers, which checkptr
 # (enabled by -race) rejects. Dumber's own packages keep the check.
 RACE_GCFLAGS=-gcflags='bnema.dev/puregotk/...=-d=checkptr=0'
 
 test-headless: ## Run all tests, including GTK windows, on an invisible NeferWL screen
-	./scripts/run_headless.sh $(MAKE) test
+	./scripts/run_headless.sh $(TEST_COMMAND) -count=1 ./...
 
 test-race: ## Run tests with race detection
 	@echo "Running tests with race detection..."
