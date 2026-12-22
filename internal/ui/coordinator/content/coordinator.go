@@ -33,6 +33,11 @@ type Coordinator struct {
 	webViewPaneIDs map[port.WebViewID]entity.PaneID
 	webViewsMu     sync.RWMutex
 
+	// sleepMu is acquired before webViewsMu when both are needed. Entries stay
+	// after WebView reacquisition until the first real commit consumes them.
+	sleepingPanes map[entity.PaneID]string
+	sleepMu       sync.RWMutex
+
 	activePaneOverride   entity.PaneID
 	activePaneOverrideMu sync.RWMutex
 
@@ -58,6 +63,7 @@ type Coordinator struct {
 
 	// Callback when page is committed (for history recording)
 	onHistoryRecord func(ctx context.Context, paneID entity.PaneID, url string)
+	onPageReplayed  func(paneID entity.PaneID, url string)
 
 	// Callback when pane URI changes (for session snapshots)
 	onPaneURIUpdated func(paneID entity.PaneID, url string)
@@ -107,7 +113,7 @@ type Coordinator struct {
 	// notifications to re-run when such a page finishes loading.
 	committedSystemViewPanes map[entity.PaneID]bool
 	pendingSystemViewNotify  map[entity.PaneID][]string
-	prefersDarkWebUI       bool
+	prefersDarkWebUI         bool
 
 	// Gesture action handler for mouse button navigation
 	gestureActionHandler input.ActionHandler
@@ -191,6 +197,7 @@ func NewCoordinator(
 		permissionUC:           permissionUC,
 		webViews:               make(map[entity.PaneID]port.WebView),
 		webViewPaneIDs:         make(map[port.WebViewID]entity.PaneID),
+		sleepingPanes:          make(map[entity.PaneID]string),
 		paneTitles:             make(map[entity.PaneID]string),
 		navOrigins:             make(map[entity.PaneID]string),
 		pendingReveal:          make(map[entity.PaneID]webViewIdentity),
@@ -223,6 +230,12 @@ func (c *Coordinator) SetOnTitleUpdated(fn func(ctx context.Context, paneID enti
 // SetOnHistoryRecord sets the callback for recording history on page commit.
 func (c *Coordinator) SetOnHistoryRecord(fn func(ctx context.Context, paneID entity.PaneID, url string)) {
 	c.onHistoryRecord = fn
+}
+
+// SetOnPageReplayed sets the callback for the page a woken pane loads again. It
+// replaces the history record of that commit.
+func (c *Coordinator) SetOnPageReplayed(fn func(paneID entity.PaneID, url string)) {
+	c.onPageReplayed = fn
 }
 
 // SetOnPermissionActivity sets a callback for WebRTC permission activity changes.

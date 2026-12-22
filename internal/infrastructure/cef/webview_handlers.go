@@ -44,6 +44,7 @@ var (
 	_ purecef.ContextMenuHandler = (*handlerSet)(nil)
 	_ purecef.DialogHandler      = (*handlerSet)(nil)
 	_ purecef.DownloadHandler    = (*handlerSet)(nil)
+	_ purecef.DragHandler        = (*handlerSet)(nil)
 	_ purecef.FindHandler        = (*handlerSet)(nil)
 	_ purecef.PermissionHandler  = (*handlerSet)(nil)
 )
@@ -69,7 +70,7 @@ func (h *handlerSet) GetDownloadHandler() purecef.DownloadHandler {
 	}
 	return nil
 }
-func (h *handlerSet) GetDragHandler() purecef.DragHandler             { return nil }
+func (h *handlerSet) GetDragHandler() purecef.DragHandler             { return h }
 func (h *handlerSet) GetFindHandler() purecef.FindHandler             { return h }
 func (h *handlerSet) GetFocusHandler() purecef.FocusHandler           { return nil }
 func (h *handlerSet) GetFrameHandler() purecef.FrameHandler           { return nil }
@@ -92,7 +93,7 @@ func (h *handlerSet) GetRequestHandler() purecef.RequestHandler { return h }
 
 func (h *handlerSet) OnProcessMessageReceived(
 	browser purecef.Browser,
-	_ purecef.Frame,
+	frame purecef.Frame,
 	_ purecef.ProcessID,
 	message purecef.ProcessMessage,
 ) int32 {
@@ -119,7 +120,11 @@ func (h *handlerSet) OnProcessMessageReceived(
 		}
 		h.wv.engine.handleExplicitClipboardBridgeText(h.wv.id, req.Action, req.Text)
 	case rendererBridgeActionEditableFocusChanged:
-		h.wv.setEditableFocus(payload == "1" || strings.EqualFold(payload, "true"))
+		editable := payload == "1" || strings.EqualFold(payload, "true")
+		h.wv.setFrameEditableFocus(frame, editable)
+		h.wv.setEditableFocus(editable)
+	case rendererBridgeActionFormControlFocusChanged:
+		h.wv.markFormEdited()
 	case rendererBridgeActionFocusSync:
 		h.wv.engine.handleEditableFocusBridge(browser)
 	case rendererBridgeActionPopupOpen:
@@ -331,7 +336,11 @@ func (h *handlerSet) OnCursorChange(
 	return 1 // handled
 }
 
-func (h *handlerSet) OnMediaAccessChange(_ purecef.Browser, _, _ int32) {}
+func (h *handlerSet) OnMediaAccessChange(_ purecef.Browser, hasVideo, hasAudio int32) {
+	if h != nil && h.wv != nil {
+		h.wv.setMediaCapture(hasVideo != 0 || hasAudio != 0)
+	}
+}
 
 func (h *handlerSet) OnContentsBoundsChange(_ purecef.Browser, _ *purecef.Rect) int32 { return 0 }
 
@@ -538,6 +547,8 @@ func (h *handlerSet) OnLoadStart(_ purecef.Browser, frame purecef.Frame, _ purec
 		h.wv.endVimPageInteractionOnNavigation()
 		h.wv.mu.Lock()
 		h.wv.documentSeq++
+		clear(h.wv.editableFrames)
+		h.wv.formEdited = false
 		h.wv.faviconSourcePendingToken = 0
 		h.wv.faviconSourceCompletedDocumentSeq = 0
 		h.wv.mu.Unlock()
@@ -1017,6 +1028,7 @@ func (h *handlerSet) attachAfterCreatedBrowser(
 	}
 
 	h.wv.browser = browser
+	h.wv.browserID = browserID
 	h.wv.host = host
 	h.wv.clearAppliedZoomCompensation()
 	h.wv.pendingCreate = nil
@@ -1028,7 +1040,6 @@ func (h *handlerSet) attachAfterCreatedBrowser(
 	}
 	state.nativePopupParent = h.wv.nativePopupParent
 	state.nativePopupID = h.wv.nativePopupID
-	h.wv.nativePopupParent = nil
 	h.wv.nativePopupID = 0
 	h.wv.nativePopupFallbackStarted = false
 	state.hasPendingNavigation = strings.TrimSpace(h.wv.pendingURI) != ""
@@ -1207,7 +1218,11 @@ func (h *handlerSet) OnBeforeClose(browser purecef.Browser) {
 	}
 	h.wv.mu.Lock()
 	h.wv.browser = nil
+	h.wv.browserID = 0
 	h.wv.host = nil
+	clear(h.wv.editableFrames)
+	h.wv.formEdited = false
+	h.wv.mediaCapture = false
 	h.wv.clearAppliedZoomCompensation()
 	h.wv.inputAttached = false
 	if h.wv.findCtrl != nil {

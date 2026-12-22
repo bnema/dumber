@@ -69,6 +69,10 @@ const (
 	defaultMaxExitedSessions          = 50
 	defaultMaxExitedSessionAgeDays    = 7
 
+	// Tab sleep defaults
+	defaultTabSleepDelayMinutes = 30
+	defaultTabSleepKeepRecent   = 3
+
 	// Workspace styling defaults
 	// Active pane border (overlay)
 	defaultBorderWidth = 1
@@ -478,6 +482,12 @@ func DefaultConfig() *Config {
 					"cancel":          {Keys: []string{"escape"}, Desc: "Cancel/exit mode"},
 				},
 			},
+		},
+		TabSleep: TabSleepConfig{
+			Enabled:      false,
+			DelayMinutes: defaultTabSleepDelayMinutes,
+			KeepRecent:   defaultTabSleepKeepRecent,
+			NeverSleep:   []string{},
 		},
 		Media: MediaConfig{
 			HardwareDecodingMode:     HardwareDecodingAuto, // auto allows sw fallback

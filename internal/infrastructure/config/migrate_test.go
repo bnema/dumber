@@ -1618,6 +1618,80 @@ func TestMigrator_Migrate_KeepsNewOmniboxMaxHistoryDaysOverLegacyKey(t *testing.
 	assert.NotContains(t, string(migrated), "most_visited_days")
 }
 
+func TestMigrator_Migrate_AddsTabSleepDefaults(t *testing.T) {
+	configFile := writeMigratorUserConfig(t, "[omnibox]\nmax_history_days = 7\n")
+
+	m := NewMigrator()
+	result, err := m.CheckMigration()
+	require.NoError(t, err)
+	require.NotNil(t, result)
+	for _, key := range []string{
+		"tab_sleep.enabled",
+		"tab_sleep.delay_minutes",
+		"tab_sleep.keep_recent",
+		"tab_sleep.never_sleep",
+	} {
+		assert.Contains(t, result.MissingKeys, key)
+	}
+
+	applied, err := m.Migrate()
+	require.NoError(t, err)
+	assert.Contains(t, applied, "tab_sleep.never_sleep")
+
+	migrated, err := os.ReadFile(configFile)
+	require.NoError(t, err)
+	assert.Contains(t, string(migrated), "never_sleep = []")
+
+	mgr, err := NewManager()
+	require.NoError(t, err)
+	require.NoError(t, mgr.Load())
+	cfg := mgr.Get()
+	assert.False(t, cfg.TabSleep.Enabled)
+	assert.Equal(t, 30, cfg.TabSleep.DelayMinutes)
+	assert.Equal(t, 3, cfg.TabSleep.KeepRecent)
+	assert.Empty(t, cfg.TabSleep.NeverSleep)
+	assert.Equal(t, 7, cfg.Omnibox.MaxHistoryDays, "user override kept")
+
+	again, err := m.CheckMigration()
+	require.NoError(t, err)
+	assert.Nil(t, again, "migration is idempotent, including the empty never_sleep list")
+}
+
+func TestMigrator_Migrate_PreservesTabSleepUserValues(t *testing.T) {
+	writeMigratorUserConfig(t, `
+[tab_sleep]
+enabled = true
+delay_minutes = 45
+keep_recent = 5
+never_sleep = ["example.com", "internal.test"]
+`)
+
+	m := NewMigrator()
+	applied, err := m.Migrate()
+	require.NoError(t, err)
+	for _, key := range []string{
+		"tab_sleep.enabled",
+		"tab_sleep.delay_minutes",
+		"tab_sleep.keep_recent",
+		"tab_sleep.never_sleep",
+	} {
+		assert.NotContains(t, applied, key)
+	}
+
+	mgr, err := NewManager()
+	require.NoError(t, err)
+	require.NoError(t, mgr.Load())
+	cfg := mgr.Get()
+	assert.True(t, cfg.TabSleep.Enabled)
+	assert.Equal(t, 45, cfg.TabSleep.DelayMinutes)
+	assert.Equal(t, 5, cfg.TabSleep.KeepRecent)
+	assert.Equal(t, []string{"example.com", "internal.test"}, cfg.TabSleep.NeverSleep)
+
+	again, err := m.CheckMigration()
+	require.NoError(t, err)
+	assert.Nil(t, again)
+}
+
 func TestMigrator_Migrate_AddsKeymapPresetAndBuiltinShortcuts(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)

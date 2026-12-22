@@ -174,6 +174,21 @@ func (t *RuntimeActivityTracker) NoteDownloadTerminal(browserID int32, downloadI
 	t.notifyLocked()
 }
 
+// HasDownloads reports whether this browser owns an unfinished download.
+func (t *RuntimeActivityTracker) HasDownloads(browserID int32) bool {
+	if t == nil {
+		return false
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for owner := range t.downloads {
+		if owner.browserID == browserID {
+			return true
+		}
+	}
+	return false
+}
+
 // DropBrowser reconciles owner destruction through the native lifecycle:
 // entries owned by a destroyed browser can never receive terminal events.
 // It is never driven by window removal alone.

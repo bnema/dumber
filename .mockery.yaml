@@ -72,6 +72,7 @@ packages:
       WindowStateProvider: {}
       PageNavigator: {}
       WebView: {}
+      SleepCapable: {}
       PageScrollable: {}
       VimPageInteractor: {}
       WebViewFactory: {}

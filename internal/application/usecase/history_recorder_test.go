@@ -452,6 +452,21 @@ func TestHistoryRecorder_RecordHistory_DedupIsPerPane(t *testing.T) {
 	require.Equal(t, 2, changes[0].VisitCount)
 }
 
+func TestHistoryRecorder_NotePageReplayedDropsTheSecondCommit(t *testing.T) {
+	ctx := context.Background()
+	repo := repomocks.NewMockHistoryRepository(t)
+	repo.EXPECT().FindByURL(mock.Anything, "https://example.com/next").Return(nil, nil).Once()
+	repo.EXPECT().Save(mock.Anything, mock.MatchedBy(func(entry *entity.HistoryEntry) bool {
+		return entry.URL == "https://example.com/next" && entry.VisitCount == 1
+	})).Return(nil).Once()
+
+	uc := NewHistoryRecorderUseCase(repo, &recordingHistoryChangeSink{})
+	uc.NotePageReplayed("pane-1", "https://example.com/woken")
+	uc.RecordHistory(ctx, "pane-1", "https://example.com/woken")
+	uc.RecordHistory(ctx, "pane-1", "https://example.com/next")
+	uc.Close()
+}
+
 func TestHistoryRecorder_ClearPaneHistorySerializesWithRecorderAndAllowsPaneReuse(t *testing.T) {
 	ctx := context.Background()
 	sink := &recordingHistoryChangeSink{}

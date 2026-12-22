@@ -292,6 +292,31 @@ func (uc *HistoryRecorderUseCase) RecordHistory(ctx context.Context, paneID, raw
 	}
 }
 
+// NotePageReplayed remembers a page that a pane loads again without a new visit, such as
+// a tab waking up. The first load in a new view can commit twice: the second commit is
+// then dropped like any other duplicate.
+func (uc *HistoryRecorderUseCase) NotePageReplayed(paneID, rawURL string) {
+	if uc == nil {
+		return
+	}
+	rawURL = strings.TrimSpace(rawURL)
+	canonicalURL := canonicalizeURLForHistory(rawURL, historyCanonicalizationOptions{
+		StripTrackingParams: stripTrackingParamsForHistoryDedup,
+	})
+	if canonicalURL == "" {
+		return
+	}
+	uc.mutationMu.Lock()
+	defer uc.mutationMu.Unlock()
+	uc.recentMu.Lock()
+	defer uc.recentMu.Unlock()
+	state := uc.recentVisits[normalizePaneID(paneID)]
+	state.lastRawURL = rawURL
+	state.lastCanonicalURL = canonicalURL
+	state.lastRecordedAt = time.Now()
+	uc.recentVisits[normalizePaneID(paneID)] = state
+}
+
 // ClearPaneHistory removes per-pane deduplication state to prevent unbounded growth.
 // Callers should invoke this when a pane is closed.
 func (uc *HistoryRecorderUseCase) ClearPaneHistory(paneID string) {

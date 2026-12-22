@@ -49,6 +49,7 @@ type RuntimeUIConfig struct {
 	Appearance          AppearanceConfig
 	Workspace           WorkspaceConfig
 	Session             SessionConfig
+	TabSleep            TabSleepConfig
 	Clipboard           RuntimeClipboardConfig
 	SearchShortcuts     map[string]RuntimeSearchShortcut
 	DefaultSearchEngine string

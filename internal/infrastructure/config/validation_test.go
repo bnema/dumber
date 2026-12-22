@@ -36,6 +36,49 @@ func TestValidateConfig_ModeLegend(t *testing.T) {
 	}
 }
 
+func TestValidateConfig_TabSleep(t *testing.T) {
+	tests := []struct {
+		name       string
+		delay      int
+		keepRecent int
+		neverSleep []string
+		wantErr    string
+	}{
+		{name: "minimum limits", delay: 1, keepRecent: 0, neverSleep: []string{}},
+		{name: "maximum limits", delay: 1440, keepRecent: 100, neverSleep: []string{"example.com", "sub.example.com"}},
+		{name: "delay below minimum", delay: 0, keepRecent: 3, wantErr: "tab_sleep.delay_minutes"},
+		{name: "delay above maximum", delay: 1441, keepRecent: 3, wantErr: "tab_sleep.delay_minutes"},
+		{name: "negative delay", delay: -1, keepRecent: 3, wantErr: "tab_sleep.delay_minutes"},
+		{name: "keep recent below minimum", delay: 30, keepRecent: -1, wantErr: "tab_sleep.keep_recent"},
+		{name: "keep recent above maximum", delay: 30, keepRecent: 101, wantErr: "tab_sleep.keep_recent"},
+		{name: "empty host", delay: 30, keepRecent: 3, neverSleep: []string{""}, wantErr: "tab_sleep.never_sleep"},
+		{name: "scheme", delay: 30, keepRecent: 3, neverSleep: []string{"https://example.com"}, wantErr: "tab_sleep.never_sleep"},
+		{name: "path", delay: 30, keepRecent: 3, neverSleep: []string{"example.com/path"}, wantErr: "tab_sleep.never_sleep"},
+		{name: "port", delay: 30, keepRecent: 3, neverSleep: []string{"example.com:8080"}, wantErr: "tab_sleep.never_sleep"},
+		{name: "whitespace", delay: 30, keepRecent: 3, neverSleep: []string{"example .com"}, wantErr: "tab_sleep.never_sleep"},
+		{name: "surrounding whitespace", delay: 30, keepRecent: 3, neverSleep: []string{" example.com"}, wantErr: "tab_sleep.never_sleep"},
+		{name: "wildcard", delay: 30, keepRecent: 3, neverSleep: []string{"*.example.com"}, wantErr: "tab_sleep.never_sleep"},
+		{name: "question mark wildcard", delay: 30, keepRecent: 3, neverSleep: []string{"example?.com"}, wantErr: "tab_sleep.never_sleep"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := DefaultConfig()
+			cfg.TabSleep.DelayMinutes = tt.delay
+			cfg.TabSleep.KeepRecent = tt.keepRecent
+			cfg.TabSleep.NeverSleep = tt.neverSleep
+
+			err := validateConfig(cfg)
+			if tt.wantErr != "" {
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+		})
+	}
+}
+
 func TestValidateConfig_OmniboxStyle(t *testing.T) {
 	tests := []struct {
 		style   string

@@ -15,6 +15,7 @@ import (
 
 	purecef "bnema.dev/purego-cef/cef"
 	cef2gtk "bnema.dev/purego-cef2gtk"
+	"bnema.dev/puregotk/v4/gdk"
 	"bnema.dev/puregotk/v4/glib"
 	"bnema.dev/puregotk/v4/gtk"
 
@@ -38,6 +39,7 @@ var (
 	_ port.PageScrollable        = (*WebView)(nil)
 	_ port.PageScrollCanceler    = (*WebView)(nil)
 	_ port.AccessibilityEnabler  = (*WebView)(nil)
+	_ port.SleepCapable          = (*WebView)(nil)
 )
 
 // errDestroyed is returned when an operation is attempted on a destroyed WebView.
@@ -118,6 +120,9 @@ type WebView struct {
 	zoomCompensation          pageZoomCompensationBridge
 	popupSurface              *popupBridgeSurface
 	nativeWidget              *gtk.Widget
+	sleepKeyController        *gtk.EventControllerKey
+	sleepKeyPressedCb         func(gtk.EventControllerKey, uint, uint, gdk.ModifierType) bool
+	sleepKeyHandlerID         uint
 	handlers                  *handlerSet
 	findCtrl                  *cefFindController
 	profileCleanup            func()
@@ -182,6 +187,7 @@ type WebView struct {
 
 	// pendingCreate holds browser creation params until the GL area is realized.
 	pendingCreate *pendingBrowserCreate
+	browserID     int32
 	// initialBrowserCreateResizeHandled gates the one-shot onFirstResize path so
 	// later size observer events fall through to normal viewport sync even when
 	// browser creation started from another GTK lifecycle path.
@@ -274,8 +280,13 @@ type WebView struct {
 	isLoading       bool
 	selectedText    string
 	focusedEditable bool
-	inputAttached   bool
-	bridgeNonce     string
+	// editableFrames holds the frames with a focused text field. focusedEditable is not
+	// enough to detect typing: frames in other processes report in no guaranteed order.
+	editableFrames map[string]struct{}
+	formEdited     bool
+	mediaCapture   bool
+	inputAttached  bool
+	bridgeNonce    string
 	// vimPageToken is the secret for the armed Vim page interaction; results
 	// carrying any other token are rejected. Empty when none is armed.
 	vimPageToken string
@@ -618,6 +629,97 @@ func (wv *WebView) IsFullscreen() bool {
 // IsPlayingAudio returns true if any audio stream is active.
 func (wv *WebView) IsPlayingAudio() bool {
 	return wv.audioPlaying.Load()
+}
+
+// SleepBlocker reports why this view must stay alive while hidden. It reads
+// only cached state so callers on the GTK thread never wait for CEF.
+func (wv *WebView) SleepBlocker() port.SleepBlocker {
+	if wv == nil || wv.destroyed.Load() {
+		return port.SleepBlockerUnknown
+	}
+	wv.mu.RLock()
+	browserID := wv.browserID
+	formEdited := wv.formEdited
+	mediaCapture := wv.mediaCapture
+	engine := wv.engine
+	wv.mu.RUnlock()
+	if browserID <= 0 || engine == nil || engine.activity == nil {
+		return port.SleepBlockerUnknown
+	}
+	if wv.audioPlaying.Load() {
+		return port.SleepBlockerAudio
+	}
+	if mediaCapture {
+		return port.SleepBlockerCapture
+	}
+	if formEdited {
+		return port.SleepBlockerForm
+	}
+	if engine.activity.HasDownloads(browserID) {
+		return port.SleepBlockerDownload
+	}
+	if wv.hasPopupLink(engine) {
+		return port.SleepBlockerPopup
+	}
+	return port.SleepBlockerNone
+}
+
+func (wv *WebView) setMediaCapture(capture bool) {
+	if wv == nil {
+		return
+	}
+	wv.mu.Lock()
+	wv.mediaCapture = capture
+	wv.mu.Unlock()
+}
+
+func (wv *WebView) markFormEdited() {
+	if wv == nil {
+		return
+	}
+	wv.mu.Lock()
+	wv.formEdited = true
+	wv.mu.Unlock()
+}
+
+func (wv *WebView) hasPopupLink(engine *Engine) bool {
+	nativeParent, bridgeParent := popupParents(wv)
+	if livePopupParent(nativeParent) || livePopupParent(bridgeParent) {
+		return true
+	}
+	if engine == nil {
+		return false
+	}
+	linked := false
+	engine.activeWebViews.Range(func(_, value any) bool {
+		candidate, ok := value.(*WebView)
+		if !ok || candidate == nil || candidate == wv || candidate.destroyed.Load() {
+			return true
+		}
+		nativeParent, bridgeParent = popupParents(candidate)
+		if nativeParent == wv || bridgeParent == wv {
+			linked = true
+			return false
+		}
+		return true
+	})
+	return linked
+}
+
+func popupParents(wv *WebView) (native, bridge *WebView) {
+	if wv == nil {
+		return nil, nil
+	}
+	wv.mu.RLock()
+	defer wv.mu.RUnlock()
+	if wv.popupNoJavaScriptAccess {
+		return nil, nil
+	}
+	return wv.nativePopupParent, wv.popupOpenerBridgeParent
+}
+
+func livePopupParent(parent *WebView) bool {
+	return parent != nil && !parent.destroyed.Load()
 }
 
 // Generation returns a monotonic counter incremented on pool reuse.
@@ -1462,7 +1564,11 @@ func (wv *WebView) noteBridgeTeardownScheduled() {
 }
 
 func (wv *WebView) destroyViewBridgeOnGTKThread() {
-	if wv == nil || wv.viewBridge == nil {
+	if wv == nil {
+		return
+	}
+	wv.disconnectSleepKeyHookOnGTKThread()
+	if wv.viewBridge == nil {
 		return
 	}
 	wv.removeBackgroundFlashGuard()
@@ -1668,6 +1774,23 @@ func (wv *WebView) setEditableFocus(editable bool) {
 			cb.OnEditableFocusChanged(editable)
 		})
 	}
+}
+
+func (wv *WebView) setFrameEditableFocus(frame purecef.Frame, editable bool) {
+	id := ""
+	if frame != nil {
+		id = frame.GetIdentifier()
+	}
+	wv.mu.Lock()
+	defer wv.mu.Unlock()
+	if !editable {
+		delete(wv.editableFrames, id)
+		return
+	}
+	if wv.editableFrames == nil {
+		wv.editableFrames = make(map[string]struct{})
+	}
+	wv.editableFrames[id] = struct{}{}
 }
 
 func (wv *WebView) cancelSelectionDebounce() {
@@ -2022,6 +2145,7 @@ func (wv *WebView) handleMiddleClickFromBridge() bool {
 	cb := wv.callbacks
 	wv.mu.RUnlock()
 	if hoverURI == "" || cb == nil || cb.OnLinkMiddleClick == nil {
+		wv.markFormEdited() // The page may paste the primary selection.
 		return false
 	}
 	uri := hoverURI

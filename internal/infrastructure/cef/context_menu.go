@@ -355,9 +355,12 @@ func buildMenuContext(wv *WebView, params purecef.ContextMenuParams) port.MenuCo
 }
 
 func (h *handlerSet) OnContextMenuCommand(
-	_ purecef.Browser, _ purecef.Frame, _ purecef.ContextMenuParams,
-	_ int32, _ purecef.EventFlags,
+	_ purecef.Browser, _ purecef.Frame, params purecef.ContextMenuParams,
+	commandID int32, _ purecef.EventFlags,
 ) int32 {
+	if h != nil && h.wv != nil && isFormEditingCommand(commandID) && params != nil && params.IsEditable() {
+		h.wv.markFormEdited()
+	}
 	return 0
 }
 
@@ -370,7 +373,10 @@ func (h *handlerSet) RunQuickMenu(
 	return 0
 }
 
-func (h *handlerSet) OnQuickMenuCommand(_ purecef.Browser, _ purecef.Frame, _ int32, _ purecef.EventFlags) int32 {
+func (h *handlerSet) OnQuickMenuCommand(_ purecef.Browser, _ purecef.Frame, commandID int32, _ purecef.EventFlags) int32 {
+	if h != nil && h.wv != nil && isFormEditingCommand(commandID) {
+		h.wv.markFormEdited()
+	}
 	return 0
 }
 
