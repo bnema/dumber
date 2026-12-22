@@ -111,7 +111,7 @@ func (hs *HistorySidebar) handleEnterKey(state gdk.ModifierType) bool {
 	}
 
 	// Find the selected row and its URL
-	row := hs.listBox.GetSelectedRow()
+	row := borrowedSelectedRow(hs.listBox)
 	if row == nil || !row.GetSelectable() {
 		return false
 	}
@@ -140,7 +140,7 @@ func (hs *HistorySidebar) handleEnterKey(state gdk.ModifierType) bool {
 // handleDeleteKey removes the selected history entry and updates the selection.
 // Returns true if the key was consumed.
 func (hs *HistorySidebar) handleDeleteKey() bool {
-	row := hs.listBox.GetSelectedRow()
+	row := borrowedSelectedRow(hs.listBox)
 	if row == nil || !row.GetSelectable() {
 		return false
 	}
@@ -299,7 +299,7 @@ func (hs *HistorySidebar) scrollByPage(direction int) {
 // relative to the currently selected row.
 func (hs *HistorySidebar) jumpToPreviousDay() {
 	currentIdx := -1
-	if row := hs.listBox.GetSelectedRow(); row != nil {
+	if row := borrowedSelectedRow(hs.listBox); row != nil {
 		currentIdx = listBoxRowIndex(row)
 	}
 
@@ -310,7 +310,7 @@ func (hs *HistorySidebar) jumpToPreviousDay() {
 		hs.jumpToFirstSelectable()
 		return
 	}
-	if row := hs.listBox.GetRowAtIndex(targetIdx); row != nil && row.GetSelectable() {
+	if row := borrowedRowAt(hs.listBox, targetIdx); row != nil && row.GetSelectable() {
 		hs.listBox.SelectRow(row)
 		hs.scrollRowIntoView(targetIdx)
 		return
@@ -322,7 +322,7 @@ func (hs *HistorySidebar) jumpToPreviousDay() {
 // relative to the currently selected row.
 func (hs *HistorySidebar) jumpToNextDay() {
 	currentIdx := -1
-	if row := hs.listBox.GetSelectedRow(); row != nil {
+	if row := borrowedSelectedRow(hs.listBox); row != nil {
 		currentIdx = listBoxRowIndex(row)
 	}
 
@@ -333,7 +333,7 @@ func (hs *HistorySidebar) jumpToNextDay() {
 		hs.jumpToLastSelectable()
 		return
 	}
-	if row := hs.listBox.GetRowAtIndex(targetIdx); row != nil && row.GetSelectable() {
+	if row := borrowedRowAt(hs.listBox, targetIdx); row != nil && row.GetSelectable() {
 		hs.listBox.SelectRow(row)
 		hs.scrollRowIntoView(targetIdx)
 		return
@@ -350,7 +350,7 @@ func (hs *HistorySidebar) scrollRowIntoView(index int) {
 // jumpToFirstSelectable selects the first selectable row in the list.
 func (hs *HistorySidebar) jumpToFirstSelectable() {
 	for i := 0; ; i++ {
-		row := hs.listBox.GetRowAtIndex(i)
+		row := borrowedRowAt(hs.listBox, i)
 		if row == nil {
 			break
 		}
@@ -368,7 +368,7 @@ func (hs *HistorySidebar) jumpToLastSelectable() {
 	maxIdx := 0
 	var lastRow *gtk.ListBoxRow
 	for i := 0; ; i++ {
-		row := hs.listBox.GetRowAtIndex(i)
+		row := borrowedRowAt(hs.listBox, i)
 		if row == nil {
 			break
 		}
@@ -387,7 +387,7 @@ func (hs *HistorySidebar) jumpToLastSelectable() {
 	}
 	// Fallback: last row regardless of selectability
 	if maxIdx > 0 {
-		if row := hs.listBox.GetRowAtIndex(maxIdx); row != nil {
+		if row := borrowedRowAt(hs.listBox, maxIdx); row != nil {
 			hs.listBox.SelectRow(row)
 			hs.ensureRowVisible(maxIdx)
 		}
@@ -422,7 +422,7 @@ func (hs *HistorySidebar) selectAdjacentRow(direction int) {
 	}
 
 	current := -1
-	if row := hs.listBox.GetSelectedRow(); row != nil {
+	if row := borrowedSelectedRow(hs.listBox); row != nil {
 		current = listBoxRowIndex(row)
 	}
 
@@ -443,7 +443,7 @@ func (hs *HistorySidebar) selectAdjacentRow(direction int) {
 	if target == -1 {
 		return
 	}
-	if row := hs.listBox.GetRowAtIndex(target); row != nil && row.GetSelectable() {
+	if row := borrowedRowAt(hs.listBox, target); row != nil && row.GetSelectable() {
 		hs.listBox.SelectRow(row)
 		hs.ensureRowVisible(target)
 	}
@@ -461,7 +461,7 @@ func (hs *HistorySidebar) ensureRowVisible(index int) {
 	if vadj == nil {
 		return
 	}
-	row := hs.listBox.GetRowAtIndex(index)
+	row := borrowedRowAt(hs.listBox, index)
 	if row == nil {
 		return
 	}
@@ -469,7 +469,7 @@ func (hs *HistorySidebar) ensureRowVisible(index int) {
 	// Sum allocated heights of all preceding rows to estimate Y position.
 	var yPos int
 	for i := range index {
-		r := hs.listBox.GetRowAtIndex(i)
+		r := borrowedRowAt(hs.listBox, i)
 		if r == nil {
 			continue
 		}

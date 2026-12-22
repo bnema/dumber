@@ -85,13 +85,14 @@ func (hs *HistorySidebar) showLoadingOrEmpty(listBox *gtk.ListBox, query string,
 
 	row := gtk.NewListBoxRow()
 	if row == nil {
+		label.Unref()
 		return
 	}
 	row.SetSelectable(false)
 	row.SetCanFocus(false)
 	row.SetActivatable(false)
-	row.SetChild(&label.Widget)
-	listBox.Append(&row.Widget)
+	setOwnedRowChild(row, &label.Widget)
+	appendOwnedRow(listBox, row)
 }
 
 func noResultsText(query string) string {
@@ -117,13 +118,14 @@ func (hs *HistorySidebar) showEmptyState(listBox *gtk.ListBox, query string) {
 
 	row := gtk.NewListBoxRow()
 	if row == nil {
+		label.Unref()
 		return
 	}
 	row.SetSelectable(false)
 	row.SetCanFocus(false)
 	row.SetActivatable(false)
-	row.SetChild(&label.Widget)
-	listBox.Append(&row.Widget)
+	setOwnedRowChild(row, &label.Widget)
+	appendOwnedRow(listBox, row)
 }
 
 // appendGroupHeader adds a non-selectable group header label to the list.
@@ -138,13 +140,14 @@ func (hs *HistorySidebar) appendGroupHeader(listBox *gtk.ListBox, labelText stri
 
 	row := gtk.NewListBoxRow()
 	if row == nil {
+		label.Unref()
 		return
 	}
 	row.SetSelectable(false)
 	row.SetCanFocus(false)
 	row.SetActivatable(false)
-	row.SetChild(&label.Widget)
-	listBox.Append(&row.Widget)
+	setOwnedRowChild(row, &label.Widget)
+	appendOwnedRow(listBox, row)
 }
 
 // appendEntryRow adds a selectable two-line entry row to the list.
@@ -152,16 +155,26 @@ func (hs *HistorySidebar) appendEntryRow(listBox *gtk.ListBox, entry *entity.His
 	if entry == nil {
 		return
 	}
+	// Each widget goes to its parent at once, so releasing the row on an
+	// early return releases everything built so far.
+	row := gtk.NewListBoxRow()
+	if row == nil {
+		return
+	}
+
 	// Outer vertical box for two-line layout
 	rowBox := gtk.NewBox(gtk.OrientationVerticalValue, 1)
 	if rowBox == nil {
+		row.Unref()
 		return
 	}
 	rowBox.SetHexpand(true)
+	setOwnedRowChild(row, &rowBox.Widget)
 
 	// Title line (first line)
 	titleLabel := gtk.NewLabel(nil)
 	if titleLabel == nil {
+		row.Unref()
 		return
 	}
 	titleLabel.AddCssClass("sidebar-row-title")
@@ -170,17 +183,39 @@ func (hs *HistorySidebar) appendEntryRow(listBox *gtk.ListBox, entry *entity.His
 	titleLabel.SetXalign(0.0)
 	titleLabel.SetHexpand(true)
 	titleLabel.SetEllipsize(pango.EllipsizeEndValue)
+	appendOwned(rowBox, &titleLabel.Widget)
 
+	timeLabel := hs.appendEntrySubtitle(rowBox, entry)
+	if timeLabel == nil {
+		row.Unref()
+		return
+	}
+
+	row.AddCssClass("sidebar-row")
+	row.AddCssClass("history-sidebar-row")
+	row.SetSelectable(true)
+	row.SetActivatable(true)
+	row.SetCanFocus(true)
+	row.SetFocusOnClick(true)
+
+	appendOwnedRow(listBox, row)
+	hs.bindRelativeTimeLabel(timeLabel, entry.LastVisited)
+}
+
+// appendEntrySubtitle adds the URL and time line to rowBox and returns the time
+// label, or nil if a widget could not be created.
+func (hs *HistorySidebar) appendEntrySubtitle(rowBox *gtk.Box, entry *entity.HistoryEntry) *gtk.Label {
 	// Subtitle line with URL and time
 	subBox := gtk.NewBox(gtk.OrientationHorizontalValue, 0)
 	if subBox == nil {
-		return
+		return nil
 	}
 	subBox.SetHexpand(true)
+	appendOwned(rowBox, &subBox.Widget)
 
 	urlLabel := gtk.NewLabel(nil)
 	if urlLabel == nil {
-		return
+		return nil
 	}
 	urlLabel.AddCssClass("sidebar-row-subtitle")
 	urlLabel.AddCssClass("history-sidebar-row-subtitle")
@@ -188,45 +223,28 @@ func (hs *HistorySidebar) appendEntryRow(listBox *gtk.ListBox, entry *entity.His
 	urlLabel.SetXalign(0.0)
 	urlLabel.SetHexpand(true)
 	urlLabel.SetEllipsize(pango.EllipsizeEndValue)
+	appendOwned(subBox, &urlLabel.Widget)
 
 	timeLabel := gtk.NewLabel(nil)
 	if timeLabel == nil {
-		return
+		return nil
 	}
 	timeLabel.AddCssClass("history-sidebar-row-time")
 	timeLabel.SetText(relativeTimeAt(entry.LastVisited, hs.currentTime()))
 	timeLabel.SetXalign(1.0)
 
-	subBox.Append(&urlLabel.Widget)
-	subBox.Append(&timeLabel.Widget)
+	appendOwned(subBox, &timeLabel.Widget)
 
-	rowBox.Append(&titleLabel.Widget)
-	rowBox.Append(&subBox.Widget)
-
-	// Create the list box row
-	row := gtk.NewListBoxRow()
-	if row == nil {
-		return
-	}
-	row.AddCssClass("sidebar-row")
-	row.AddCssClass("history-sidebar-row")
-	row.SetSelectable(true)
-	row.SetActivatable(true)
-	row.SetCanFocus(true)
-	row.SetFocusOnClick(true)
-	row.SetChild(&rowBox.Widget)
-
-	listBox.Append(&row.Widget)
-	hs.bindRelativeTimeLabel(timeLabel, entry.LastVisited)
+	return timeLabel
 }
 
 // ensureAtLeastOneSelection selects the first selectable row if nothing is selected.
 func (hs *HistorySidebar) ensureAtLeastOneSelectionInListBox(listBox *gtk.ListBox) {
-	if listBox == nil || listBox.GetSelectedRow() != nil {
+	if listBox == nil || borrowedSelectedRow(listBox) != nil {
 		return
 	}
 	for i := 0; ; i++ {
-		row := listBox.GetRowAtIndex(i)
+		row := borrowedRowAt(listBox, i)
 		if row == nil {
 			break
 		}
