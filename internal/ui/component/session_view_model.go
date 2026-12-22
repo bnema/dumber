@@ -172,6 +172,30 @@ func sessionModalWidth(width, windowWidth, sideGap int) int {
 	return min(width, windowWidth-2*sideGap)
 }
 
+// sessionTopMargin derives the modal's top margin from the allocated host.
+// Short hosts give up margin first so the chrome and one row remain visible.
+func sessionTopMargin(hostHeight, fallbackHeight int, marginPct float64, chromeHeight, minRowHeight int) int {
+	height := hostHeight
+	if height <= 0 {
+		height = fallbackHeight
+	}
+	margin := int(float64(height) * marginPct)
+	if hostHeight > 0 {
+		margin = min(margin, max(0, hostHeight-chromeHeight-minRowHeight))
+	}
+	return max(0, margin)
+}
+
+// sessionListHeightNeedsApply reports whether geometry changed since the last
+// applied size. Host and scale changes invalidate even an equal pixel height.
+func sessionListHeightNeedsApply(
+	height, width, hostWidth, hostHeight int, scale float64,
+	appliedHeight, appliedWidth, appliedHostWidth, appliedHostHeight int, appliedScale float64,
+) bool {
+	return height != appliedHeight || width != appliedWidth ||
+		hostWidth != appliedHostWidth || hostHeight != appliedHostHeight || scale != appliedScale
+}
+
 // sessionMaxListHeight caps the list so the whole modal fits in the window.
 func sessionMaxListHeight(budget, windowHeight, chrome, minHeight int) int {
 	if windowHeight <= 0 {

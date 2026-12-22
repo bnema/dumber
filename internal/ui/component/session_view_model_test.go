@@ -45,6 +45,36 @@ func TestSessionModalWidth(t *testing.T) {
 	assert.Equal(t, 484, sessionModalWidth(532, 500, 8), "narrow window keeps both gaps")
 }
 
+func TestSessionTopMargin(t *testing.T) {
+	for _, tt := range []struct {
+		name                 string
+		hostHeight           int
+		chromeHeight, minRow int
+		want                 int
+	}{
+		{name: "unallocated uses fallback", hostHeight: 0, chromeHeight: 100, minRow: 50, want: 90},
+		{name: "normal host uses percentage", hostHeight: 1000, chromeHeight: 100, minRow: 50, want: 150},
+		{name: "short host reduces margin", hostHeight: 200, chromeHeight: 100, minRow: 50, want: 30},
+		{name: "very short host removes margin", hostHeight: 120, chromeHeight: 100, minRow: 50, want: 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, sessionTopMargin(tt.hostHeight, 600, 0.15, tt.chromeHeight, tt.minRow))
+		})
+	}
+}
+
+func TestSessionListHeightNeedsApply(t *testing.T) {
+	base := func() bool {
+		return sessionListHeightNeedsApply(200, 700, 1000, 800, 1.5, 200, 700, 1000, 800, 1.5)
+	}
+	assert.False(t, base(), "identical geometry does not reapply")
+	assert.True(t, sessionListHeightNeedsApply(201, 700, 1000, 800, 1.5, 200, 700, 1000, 800, 1.5), "content height changed")
+	assert.True(t, sessionListHeightNeedsApply(200, 701, 1000, 800, 1.5, 200, 700, 1000, 800, 1.5), "modal width changed")
+	assert.True(t, sessionListHeightNeedsApply(200, 700, 1001, 800, 1.5, 200, 700, 1000, 800, 1.5), "host width changed")
+	assert.True(t, sessionListHeightNeedsApply(200, 700, 1000, 801, 1.5, 200, 700, 1000, 800, 1.5), "host height changed")
+	assert.True(t, sessionListHeightNeedsApply(200, 700, 1000, 800, 2, 200, 700, 1000, 800, 1.5), "scale changed")
+}
+
 func TestSessionMaxListHeight(t *testing.T) {
 	assert.Equal(t, 330, sessionMaxListHeight(330, 0, 200, 50), "unknown window height keeps the budget")
 	assert.Equal(t, 330, sessionMaxListHeight(330, 1000, 200, 50), "tall window keeps the budget")

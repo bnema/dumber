@@ -56,8 +56,6 @@ type SessionManager struct {
 	listBox        *gtk.ListBox
 	footerBox      *gtk.Box
 
-	parentOverlay layout.OverlayWidget
-
 	mu                sync.RWMutex
 	visible           bool
 	destroyed         bool
@@ -93,6 +91,11 @@ type SessionManager struct {
 	fittedWidth       int // overlay size used by the last resizeForContent
 	fittedHeight      int
 	refitPending      bool
+	appliedListHeight int
+	appliedWidth      int
+	appliedHostWidth  int
+	appliedHostHeight int
+	appliedScale      float64
 
 	onClose func()
 	onOpen  func(sessionID entity.SessionID)
@@ -156,14 +159,6 @@ func NewSessionManager(ctx context.Context, cfg SessionManagerConfig) *SessionMa
 	return sm
 }
 
-// SetParentOverlay sets the overlay widget used for sizing calculations.
-// Must be called before Show().
-func (sm *SessionManager) SetParentOverlay(overlay layout.OverlayWidget) {
-	sm.mu.Lock()
-	defer sm.mu.Unlock()
-	sm.parentOverlay = overlay
-}
-
 // WidgetAsLayout returns the session manager's outer widget as a layout.Widget.
 func (sm *SessionManager) WidgetAsLayout(factory layout.WidgetFactory) layout.Widget {
 	if sm.outerBox == nil {
@@ -194,6 +189,7 @@ func (sm *SessionManager) Show(ctx context.Context) {
 		return
 	}
 	sm.visible = true
+	sm.resetAppliedListHeightLocked()
 	sm.lifecycleVersion++
 	sm.sessions = nil
 	sm.selectedIndex = -1
@@ -219,15 +215,21 @@ func (sm *SessionManager) Hide(ctx context.Context) {
 	sm.visible = false
 	sm.invalidateLoadLocked()
 	sm.lifecycleVersion++
-	sm.expandedSession = ""
-	sm.sessionRows = make(map[entity.SessionID]*sessionRowRefs)
+	sm.clearSessionListLocked()
+	sm.resetAppliedListHeightLocked()
 	sm.mu.Unlock()
 	if !wasVisible {
 		return
 	}
 
-	sm.outerBox.SetVisible(false)
-	sm.listBox.RemoveAll()
+	// Widget teardown is only needed for a visible opening; decoded state was
+	// already cleared above for every Hide call.
+	if sm.outerBox != nil {
+		sm.outerBox.SetVisible(false)
+	}
+	if sm.listBox != nil {
+		sm.listBox.RemoveAll()
+	}
 	if sm.onClose != nil {
 		sm.onClose()
 	}
@@ -259,6 +261,7 @@ func (sm *SessionManager) SetUIScale(scale float64) {
 		return
 	}
 	sm.uiScale = scale
+	sm.resetAppliedListHeight()
 	sm.resizeAndCenter()
 	if sm.IsVisible() {
 		sm.mu.RLock()
@@ -272,11 +275,50 @@ func (sm *SessionManager) SetUIScale(scale float64) {
 }
 
 func (sm *SessionManager) requestedDimensions() (width, marginTop int) {
-	width, marginTop = CalculateModalDimensionsWithScale(sm.parentOverlay, SessionManagerSizeDefaults, sm.uiScale)
+	width, _ = CalculateModalDimensionsWithScale(nil, SessionManagerSizeDefaults, sm.uiScale)
+	hostWidth, hostHeight := 0, 0
 	if sm.hostOverlay != nil {
-		width = sessionModalWidth(width, sm.hostOverlay.GetAllocatedWidth(), ScaleValue(sessionSideGap, sm.uiScale))
+		hostWidth = sm.hostOverlay.GetAllocatedWidth()
+		hostHeight = sm.hostOverlay.GetAllocatedHeight()
+		width = sessionModalWidth(width, hostWidth, ScaleValue(sessionSideGap, sm.uiScale))
 	}
+	marginTop = sessionTopMargin(hostHeight, SessionManagerSizeDefaults.FallbackHeight,
+		SessionManagerSizeDefaults.TopMarginPct, sm.chromeHeight(width), ScaleValue(DefaultRowHeights.Standard, sm.uiScale))
 	return width, marginTop
+}
+
+func (sm *SessionManager) chromeHeight(width int) int {
+	chrome := ScaleValue(sessionBottomGap, sm.uiScale)
+	if sm.headerBox != nil {
+		chrome += MeasureWidgetHeight(&sm.headerBox.Widget, width)
+	}
+	if sm.footerBox != nil {
+		chrome += MeasureWidgetHeight(&sm.footerBox.Widget, width)
+	}
+	return chrome
+}
+
+func (sm *SessionManager) clearSessionListLocked() {
+	sm.sessions = nil
+	sm.selectedIndex = -1
+	sm.sessionToListRow = nil
+	sm.listRowToSession = nil
+	sm.expandedSession = ""
+	sm.sessionRows = make(map[entity.SessionID]*sessionRowRefs)
+}
+
+func (sm *SessionManager) resetAppliedListHeight() {
+	sm.mu.Lock()
+	defer sm.mu.Unlock()
+	sm.resetAppliedListHeightLocked()
+}
+
+func (sm *SessionManager) resetAppliedListHeightLocked() {
+	sm.appliedListHeight = 0
+	sm.appliedWidth = 0
+	sm.appliedHostWidth = 0
+	sm.appliedHostHeight = 0
+	sm.appliedScale = 0
 }
 
 func (sm *SessionManager) resizeAndCenter() {
@@ -684,6 +726,7 @@ func (sm *SessionManager) followHostSize() {
 			if sm.IsVisible() {
 				sm.resizeAndCenter()
 				sm.resizeForContent()
+				sm.keepSelectedRowVisibleAfterLayout()
 			}
 			return false
 		})
@@ -702,16 +745,26 @@ func (sm *SessionManager) resizeForContent() {
 	contentHeight := MeasureWidgetHeight(&sm.listBox.Widget, width)
 	maxHeight := SessionManagerListDefaults.MaxVisibleRows*ScaleValue(DefaultRowHeights.Standard, sm.uiScale) +
 		ScaleValue(DefaultRowHeights.Divider, sm.uiScale)
+	hostWidth, hostHeight := 0, 0
 	if sm.hostOverlay != nil {
-		sm.fittedWidth = sm.hostOverlay.GetAllocatedWidth()
-		sm.fittedHeight = sm.hostOverlay.GetAllocatedHeight()
-		chrome := marginTop + MeasureWidgetHeight(&sm.headerBox.Widget, width) +
-			MeasureWidgetHeight(&sm.footerBox.Widget, width) + ScaleValue(sessionBottomGap, sm.uiScale)
-		maxHeight = sessionMaxListHeight(maxHeight, sm.fittedHeight, chrome, ScaleValue(DefaultRowHeights.Standard, sm.uiScale))
+		hostWidth = sm.hostOverlay.GetAllocatedWidth()
+		hostHeight = sm.hostOverlay.GetAllocatedHeight()
+		sm.fittedWidth = hostWidth
+		sm.fittedHeight = hostHeight
+		chrome := marginTop + sm.chromeHeight(width)
+		maxHeight = sessionMaxListHeight(maxHeight, hostHeight, chrome, ScaleValue(DefaultRowHeights.Standard, sm.uiScale))
 	}
 	contentHeight = sessionContentHeight(contentHeight, maxHeight)
-	SetScrolledWindowHeight(sm.scrolledWindow, contentHeight)
-	sm.outerBox.QueueResize()
+	if sessionListHeightNeedsApply(contentHeight, width, hostWidth, hostHeight, sm.uiScale,
+		sm.appliedListHeight, sm.appliedWidth, sm.appliedHostWidth, sm.appliedHostHeight, sm.appliedScale) {
+		SetScrolledWindowHeight(sm.scrolledWindow, contentHeight)
+		sm.outerBox.QueueResize()
+		sm.appliedListHeight = contentHeight
+		sm.appliedWidth = width
+		sm.appliedHostWidth = hostWidth
+		sm.appliedHostHeight = hostHeight
+		sm.appliedScale = sm.uiScale
+	}
 }
 
 func (sm *SessionManager) createDividerRow(text string) *gtk.ListBoxRow {
@@ -979,9 +1032,21 @@ func (sm *SessionManager) toggleExpanded() {
 	}
 	selected.details.SetVisible(expanded)
 	sm.resizeForContent()
-	if expanded {
-		sm.keepRowVisibleAfterLayout(sessionID, selected.row)
+	// Expansion and collapse can both change the viewport. Follow the selected
+	// row in either case; the correction is a no-op when it is already visible.
+	sm.keepSelectedRowVisibleAfterLayout()
+}
+
+func (sm *SessionManager) keepSelectedRowVisibleAfterLayout() {
+	sm.mu.RLock()
+	selectedID := sm.selectedSessionIDLocked()
+	selected := sm.sessionRows[selectedID]
+	visible := sm.visible && !sm.destroyed
+	sm.mu.RUnlock()
+	if !visible || selected == nil {
+		return
 	}
+	sm.keepRowVisibleAfterLayout(selectedID, selected.row)
 }
 
 // keepRowVisibleAfterLayout reveals the selected session's row, but only after
@@ -1034,6 +1099,7 @@ func (sm *SessionManager) correctRowAfterLayout(sessionID entity.SessionID, row 
 	if adjustment == nil {
 		return false
 	}
+	defer adjustment.Unref()
 	current := sessionLayoutGeometry{
 		rowHeight:     row.GetAllocatedHeight(),
 		naturalHeight: naturalHeight,
@@ -1056,7 +1122,7 @@ func (sm *SessionManager) correctRowAfterLayout(sessionID entity.SessionID, row 
 	if !settled && !frameLimitReached {
 		return true
 	}
-	canApply := sm.adjustScrollForExpandedRow(row)
+	canApply := sm.scrollSelectedRowIntoView(row, adjustment)
 	// A stale upper must not silently clamp the desired position. Keep waiting
 	// for allocation unless the bounded frame limit requires us to stop.
 	return !canApply && !frameLimitReached
@@ -1077,13 +1143,9 @@ func (sm *SessionManager) cancelScrollTick() {
 	_ = glib.UnrefCallback(callback)
 }
 
-func (sm *SessionManager) adjustScrollForExpandedRow(row *gtk.ListBoxRow) bool {
-	if row == nil || sm.scrolledWindow == nil || sm.listBox == nil {
+func (sm *SessionManager) scrollSelectedRowIntoView(row *gtk.ListBoxRow, adjustment *gtk.Adjustment) bool {
+	if row == nil || adjustment == nil || sm.listBox == nil {
 		return true
-	}
-	adjustment := sm.scrolledWindow.GetVadjustment()
-	if adjustment == nil {
-		return false
 	}
 	rowHeight := row.GetAllocatedHeight()
 	pageSize := adjustment.GetPageSize()
@@ -1198,11 +1260,8 @@ func (sm *SessionManager) Destroy() {
 	sm.visible = false
 	sm.invalidateLoadLocked()
 	sm.lifecycleVersion++
-	sm.selectedIndex = -1
-	sm.expandedSession = ""
-	sm.sessions = nil
+	sm.clearSessionListLocked()
 	sm.sessionRows = nil
-	sm.parentOverlay = nil
 	sm.retainedCallbacks = nil
 	callback := sm.scrollTickCallback
 	tickID := sm.scrollTickID

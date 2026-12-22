@@ -416,11 +416,10 @@ func TestOmniboxRequestedDimensions_UsesScale(t *testing.T) {
 }
 
 func TestSessionManagerRequestedDimensions_UsesScale(t *testing.T) {
-	sm := &SessionManager{parentOverlay: mockParent(t, 3000, 1200), uiScale: 1.5}
+	sm := &SessionManager{uiScale: 1.5}
 	w, m := sm.requestedDimensions()
-	// 0.7*3000=2100 vs 760*1.5=1140 → 1140
-	assert.Equal(t, 1140, w)
-	assert.Equal(t, int(float64(1200)*SessionManagerSizeDefaults.TopMarginPct), m)
+	assert.Equal(t, 798, w)
+	assert.Equal(t, int(float64(SessionManagerSizeDefaults.FallbackHeight)*SessionManagerSizeDefaults.TopMarginPct), m)
 }
 
 func nan() float64 { return math.NaN() }
