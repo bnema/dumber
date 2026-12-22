@@ -33,9 +33,14 @@ type FaviconAdapter struct {
 	normalizedIconSize int
 	getLogoBytes       func() []byte
 	disabled           bool
+
+	lookupSlots chan struct{}   // bounds concurrent background lookups
+	runOnGTK    func(fn func()) // runs fn on the GTK main thread; a seam for tests
 }
 
 const disableFaviconsEnv = "DUMBER_DISABLE_FAVICONS"
+
+const maxConcurrentLookups = 4
 
 type warningLogFunc func(log *zerolog.Logger, err error)
 
@@ -80,6 +85,8 @@ func NewFaviconAdapterWithResolver(
 		normalizedIconSize: cfg.NormalizedIconSize,
 		getLogoBytes:       cfg.GetLogoBytes,
 		disabled:           disabled,
+		lookupSlots:        make(chan struct{}, maxConcurrentLookups),
+		runOnGTK:           runOnGTKIdle,
 	}
 }
 
@@ -132,72 +139,110 @@ func (a *FaviconAdapter) setTextureForURL(pageURL string, texture *gdk.Texture) 
 // be invoked a second time with that exact update.
 // For internal dumb:// URLs, returns the app logo texture.
 func (a *FaviconAdapter) GetOrFetch(ctx context.Context, pageURL string, callback func(*gdk.Texture)) {
-	if callback == nil {
+	if callback == nil || a.deliverImmediate(ctx, pageURL, callback) {
 		return
 	}
+	a.deliver(ctx, pageURL, a.lookupStored(ctx, pageURL), callback)
+}
 
+// Load is GetOrFetch for lists of pages: database and disk lookups run in the
+// background, a few at a time, so many icons never block the GTK thread.
+// Call it from the GTK thread. A less specific texture already in memory is
+// delivered first, so the callback may be invoked several times.
+func (a *FaviconAdapter) Load(ctx context.Context, pageURL string, callback func(*gdk.Texture)) {
+	if callback == nil || a.deliverImmediate(ctx, pageURL, callback) {
+		return
+	}
+	if texture, _, _ := a.getTextureForURL(pageURL); texture != nil {
+		callback(texture)
+	}
+	go func() {
+		a.lookupSlots <- struct{}{}
+		var stored storedFavicon
+		// A lookup for the same page may have finished while this one waited.
+		if _, _, exact := a.getTextureForURL(pageURL); !exact {
+			stored = a.lookupStored(ctx, pageURL)
+		}
+		<-a.lookupSlots
+		a.runOnGTK(func() { a.deliver(ctx, pageURL, stored, callback) })
+	}()
+}
+
+// deliverImmediate handles the cases that need no database or disk access.
+func (a *FaviconAdapter) deliverImmediate(ctx context.Context, pageURL string, callback func(*gdk.Texture)) bool {
 	log := logging.FromContext(ctx)
 	if a.disabled {
 		log.Warn().
 			Str("env", disableFaviconsEnv).
 			Msg("favicon: UI favicon pipeline temporarily disabled for crash isolation")
 		callback(nil)
-		return
+		return true
 	}
 
 	// Handle internal dumb:// scheme URLs - use app logo
 	if a.isInternalURL != nil && a.isInternalURL(pageURL) {
 		callback(a.getOrCreateLogoTexture(ctx))
-		return
+		return true
 	}
 
-	domain := domainurl.ExtractDomain(pageURL)
-	log.Debug().
-		Str("page_url", pageURL).
-		Str("domain", domain).
-		Msg("favicon: GetOrFetch begin")
-
-	// Exact in-memory hits can short-circuit immediately. Fallback hits still
-	// consult the resolver first so persisted exact/path-specific favicons win.
-	if texture, key, exact := a.getTextureForURL(pageURL); texture != nil && exact {
-		log.Debug().Str("domain", domain).Str("key", string(key)).Msg("favicon: exact texture cache hit")
-		go a.ensureSizedPNG(ctx, string(key))
-		callback(texture)
-		return
+	// Only exact in-memory hits short-circuit. Fallback hits still consult the
+	// resolver first so persisted exact/path-specific favicons win.
+	texture, key, exact := a.getTextureForURL(pageURL)
+	if texture == nil || !exact {
+		return false
 	}
+	log.Debug().Str("key", string(key)).Msg("favicon: exact texture cache hit")
+	go a.ensureSizedPNG(ctx, string(key))
+	callback(texture)
+	return true
+}
 
+// storedFavicon is icon data found in the persistent caches. Empty bytes mean a miss.
+type storedFavicon struct {
+	bytes    []byte
+	key      favicon.Key
+	resolved bool // found by the application resolver rather than the service cache
+}
+
+// lookupStored reads the persistent caches. It uses no GTK API.
+func (a *FaviconAdapter) lookupStored(ctx context.Context, pageURL string) storedFavicon {
 	// Check application resolver before using any cached parent/domain fallback.
-	if texture, key := a.resolveTexture(ctx, pageURL, true); texture != nil {
+	if resolved := a.resolveStored(ctx, pageURL, true); resolved != nil {
+		return storedFavicon{bytes: resolved.Bytes, key: resolved.Key, resolved: true}
+	}
+	if texture, _, _ := a.getTextureForURL(pageURL); texture != nil || a.service == nil {
+		return storedFavicon{}
+	}
+	domain := domainurl.ExtractDomain(pageURL)
+	if data, ok := a.service.GetCached(ctx, domain); ok {
+		return storedFavicon{bytes: data, key: favicon.Key(domain)}
+	}
+	return storedFavicon{}
+}
+
+// deliver turns stored icon data into a texture, falling back to the in-memory
+// parent/domain texture, then to the engine database and the service.
+func (a *FaviconAdapter) deliver(ctx context.Context, pageURL string, stored storedFavicon, callback func(*gdk.Texture)) {
+	log := logging.FromContext(ctx)
+	domain := domainurl.ExtractDomain(pageURL)
+
+	if texture := a.textureFromBytesOnGTK(ctx, stored.bytes); texture != nil {
+		a.setTexture(string(stored.key), texture)
+		if !stored.resolved {
+			// Ensure sized PNG exists for CLI tools (async, idempotent)
+			go a.ensureSizedPNG(ctx, domain)
+		}
 		callback(texture)
-		a.probeExactEngineFavicon(ctx, pageURL, domain, key, callback)
+		a.probeExactEngineFavicon(ctx, pageURL, domain, stored.key, callback)
 		return
 	}
 
 	if texture, key, _ := a.getTextureForURL(pageURL); texture != nil {
-		log.Debug().Str("domain", domain).Str("key", string(key)).Msg("favicon: fallback texture cache hit")
+		log.Debug().Str("domain", domain).Str("key", string(key)).Msg("favicon: texture cache hit")
 		go a.ensureSizedPNG(ctx, string(key))
 		callback(texture)
 		a.probeExactEngineFavicon(ctx, pageURL, domain, key, callback)
 		return
-	}
-
-	// Check service cache (memory + disk) and convert to texture
-	if a.service != nil {
-		if data, ok := a.service.GetCached(ctx, domain); ok && len(data) > 0 {
-			log.Debug().
-				Str("domain", domain).
-				Int("bytes", len(data)).
-				Msg("favicon: service cache hit")
-			texture := a.textureFromBytesOnGTK(ctx, data)
-			if texture != nil {
-				a.setTexture(domain, texture)
-				// Ensure sized PNG exists for CLI tools (async, idempotent)
-				go a.ensureSizedPNG(ctx, domain)
-				callback(texture)
-				a.probeExactEngineFavicon(ctx, pageURL, domain, favicon.Key(domain), callback)
-				return
-			}
-		}
 	}
 
 	// Try engine FaviconDatabase if available
@@ -209,6 +254,15 @@ func (a *FaviconAdapter) GetOrFetch(ctx context.Context, pageURL string, callbac
 	// No WebKit DB, fetch via service directly
 	log.Debug().Str("domain", domain).Msg("favicon: no engine db, fetching via service")
 	a.fetchViaService(ctx, domain, callback)
+}
+
+// runOnGTKIdle runs fn on the GTK main thread.
+func runOnGTKIdle(fn func()) {
+	cb := glib.SourceFunc(func(uintptr) bool {
+		fn()
+		return false
+	})
+	glib.IdleAdd(&cb, 0)
 }
 
 func (a *FaviconAdapter) invokeCallbackOnGTK(ctx context.Context, domain string, callback func(*gdk.Texture), texture *gdk.Texture) {
@@ -250,16 +304,24 @@ func (a *FaviconAdapter) RefreshFromIconURLs(ctx context.Context, pageURL string
 	}()
 }
 
-func (a *FaviconAdapter) resolveTexture(ctx context.Context, pageURL string, scheduleRefresh bool) (*gdk.Texture, favicon.Key) {
+// resolveStored asks the application resolver for persisted icon data.
+func (a *FaviconAdapter) resolveStored(ctx context.Context, pageURL string, scheduleRefresh bool) *port.ResolvedFavicon {
 	if a.resolver == nil {
-		return nil, ""
+		return nil
 	}
-	options := port.FaviconResolveOptions{Purpose: port.FaviconResolvePurposeUI}
-	if scheduleRefresh {
-		options.ScheduleBackgroundRefresh = true
-	}
-	resolved, err := a.resolver.Resolve(ctx, pageURL, 0, options)
+	resolved, err := a.resolver.Resolve(ctx, pageURL, 0, port.FaviconResolveOptions{
+		Purpose:                   port.FaviconResolvePurposeUI,
+		ScheduleBackgroundRefresh: scheduleRefresh,
+	})
 	if err != nil || resolved == nil || len(resolved.Bytes) == 0 {
+		return nil
+	}
+	return resolved
+}
+
+func (a *FaviconAdapter) resolveTexture(ctx context.Context, pageURL string, scheduleRefresh bool) (*gdk.Texture, favicon.Key) {
+	resolved := a.resolveStored(ctx, pageURL, scheduleRefresh)
+	if resolved == nil {
 		return nil, ""
 	}
 	texture := a.textureFromBytesOnGTK(ctx, resolved.Bytes)

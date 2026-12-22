@@ -15,7 +15,7 @@ func loadFaviconInto(ctx context.Context, favicons *adapter.FaviconAdapter, imag
 	if favicons == nil || image == nil || pageURL == "" {
 		return
 	}
-	favicons.GetOrFetch(ctx, pageURL, func(texture *gdk.Texture) {
+	favicons.Load(ctx, pageURL, func(texture *gdk.Texture) {
 		if texture == nil {
 			return
 		}
