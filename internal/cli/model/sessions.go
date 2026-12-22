@@ -4,6 +4,7 @@ package model
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/charmbracelet/bubbles/help"
@@ -592,11 +593,20 @@ func (m SessionsModel) renderSessionDetails(info entity.SessionInfo) string {
 
 	const indent = "      "
 	windows := info.State.WindowSnapshots()
+	lastWithPages := 0
 	for i := range windows {
+		if windowHasPages(&windows[i]) {
+			lastWithPages = i
+		}
+	}
+	for i := range windows {
+		if !windowHasPages(&windows[i]) {
+			continue
+		}
 		prefix := indent
 		// A window level is only useful when the session has several windows.
 		if len(windows) > 1 {
-			isLastWindow := i == len(windows)-1
+			isLastWindow := i == lastWithPages
 			fmt.Fprintf(&b, "%s%s%s %s\n",
 				prefix,
 				treeStyle.Render(treeBranch(isLastWindow)),
@@ -609,6 +619,12 @@ func (m SessionsModel) renderSessionDetails(info entity.SessionInfo) string {
 	}
 
 	return b.String()
+}
+
+func windowHasPages(window *entity.WindowSnapshot) bool {
+	return slices.ContainsFunc(window.Tabs, func(tab entity.TabSnapshot) bool {
+		return len(tab.Workspace.Root.Panes()) > 0
+	})
 }
 
 func treeBranch(isLast bool) string {

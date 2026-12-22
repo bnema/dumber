@@ -60,6 +60,11 @@ func TestRenderSessionDetails_ShowsPagesFromEveryWindow(t *testing.T) {
 	require.Contains(t, details, strings.Repeat("é", 47)+"...")
 	require.True(t, utf8.ValidString(details))
 
+	info.State.Windows = append(info.State.Windows, entity.WindowSnapshot{})
+	details = m.renderSessionDetails(info)
+	require.NotContains(t, details, "Window 3", "a window without pages has no heading")
+	require.Contains(t, details, "└── "+styles.IconGlobe+" Window 2")
+
 	info.State.Windows = info.State.Windows[:1]
 	details = m.renderSessionDetails(info)
 	require.Contains(t, details, "GTK docs")
