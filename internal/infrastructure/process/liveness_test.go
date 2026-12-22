@@ -2,6 +2,7 @@ package process
 
 import (
 	"context"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -188,12 +189,22 @@ func TestLivenessProbe_ProcessStatusHostRunningChild(t *testing.T) {
 	t.Parallel()
 
 	before := time.Now()
-	cmd := exec.Command("sleep", "30")
+	cmd := exec.Command("cat")
+	stdin, err := cmd.StdinPipe()
+	require.NoError(t, err)
+	stdout, err := cmd.StdoutPipe()
+	require.NoError(t, err)
 	require.NoError(t, cmd.Start())
 	t.Cleanup(func() {
 		_ = cmd.Process.Kill()
 		_ = cmd.Wait()
 	})
+	// Start can return while /proc still shows this test binary as the child's
+	// executable. An echoed byte proves that cat itself is running.
+	_, err = stdin.Write([]byte{'x'})
+	require.NoError(t, err)
+	_, err = io.ReadFull(stdout, make([]byte, 1))
+	require.NoError(t, err)
 
 	status, err := NewLivenessProbe().ProcessStatus(context.Background(), cmd.Process.Pid)
 

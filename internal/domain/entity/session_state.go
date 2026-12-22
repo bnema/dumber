@@ -153,34 +153,11 @@ type SessionInfo struct {
 
 // CountPanes returns the total number of panes in the session state.
 func (s *SessionState) CountPanes() int {
-	// v2: count across windows
-	if s.Version >= SessionStateVersion {
-		count := 0
-		for _, w := range s.Windows {
-			for _, tab := range w.Tabs {
-				count += countPanesInNode(tab.Workspace.Root)
-			}
+	count := 0
+	for _, window := range s.WindowSnapshots() {
+		for _, tab := range window.Tabs {
+			count += len(tab.Workspace.Root.Panes())
 		}
-		return count
-	}
-	// v1: legacy flat tabs
-	count := 0
-	for _, tab := range s.Tabs {
-		count += countPanesInNode(tab.Workspace.Root)
-	}
-	return count
-}
-
-func countPanesInNode(node *PaneNodeSnapshot) int {
-	if node == nil {
-		return 0
-	}
-	if node.Pane != nil {
-		return 1
-	}
-	count := 0
-	for _, child := range node.Children {
-		count += countPanesInNode(child)
 	}
 	return count
 }

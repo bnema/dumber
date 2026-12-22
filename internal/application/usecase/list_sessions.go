@@ -2,6 +2,7 @@ package usecase
 
 import (
 	"context"
+	"strconv"
 	"time"
 
 	"bnema.dev/dumber/internal/domain/entity"
@@ -78,7 +79,7 @@ func (uc *ListSessionsUseCase) Execute(ctx context.Context, currentSessionID ent
 
 		if state, ok := snapshotMap[session.ID]; ok {
 			info.State = state
-			info.TabCount = len(state.Tabs)
+			info.TabCount = state.CountTabs()
 			info.PaneCount = state.CountPanes()
 			info.UpdatedAt = state.SavedAt
 		} else {
@@ -154,7 +155,7 @@ func (uc *ListSessionsUseCase) GetSessionInfo(
 	}
 	if state != nil {
 		info.State = state
-		info.TabCount = len(state.Tabs)
+		info.TabCount = state.CountTabs()
 		info.PaneCount = state.CountPanes()
 		info.UpdatedAt = state.SavedAt
 	}
@@ -204,7 +205,7 @@ func GetRelativeTime(t time.Time) string {
 }
 
 func formatDuration(n int, unit string) string {
-	return string(rune('0'+n/10)) + string(rune('0'+n%10)) + unit + " ago"
+	return strconv.Itoa(n) + unit + " ago"
 }
 
 // PurgeableSessionsOutput contains inactive sessions that can be purged.

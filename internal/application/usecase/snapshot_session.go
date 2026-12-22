@@ -58,7 +58,7 @@ func (uc *SnapshotSessionUseCase) Execute(ctx context.Context, input SnapshotInp
 		state = entity.SnapshotFromTabList(input.SessionID, input.TabList)
 		log.Debug().
 			Str("session_id", string(input.SessionID)).
-			Int("tab_count", len(state.Tabs)).
+			Int("tab_count", state.CountTabs()).
 			Int("pane_count", state.CountPanes()).
 			Msg("creating session snapshot")
 	}

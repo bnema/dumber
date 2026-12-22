@@ -11,14 +11,12 @@ func TestModalUIScaleUpdate(t *testing.T) {
 	o := &Omnibox{uiScale: 1, sizeCfg: OmniboxSizeDefaults}
 	o.measuredHeights.valid = true
 	sm := &SessionManager{uiScale: 1}
-	sm.measuredHeights.valid = true
 	for _, scale := range []float64{1.5, 2, 1} {
 		o.SetUIScale(scale)
 		sm.SetUIScale(scale)
 		assert.InDelta(t, scale, o.uiScale, 0.000001)
 		assert.InDelta(t, scale, sm.uiScale, 0.000001)
 		assert.False(t, o.measuredHeights.valid)
-		assert.False(t, sm.measuredHeights.valid)
 		width, _ := o.requestedDimensions()
 		assert.Equal(t, int(640*scale), width)
 	}

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"net"
@@ -14,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unsafe"
@@ -284,6 +286,10 @@ func testCreateX11Socket(t *testing.T, displayNum string) {
 	testCreateUnixSocket(t, filepath.Join(tmpDir, ".X11-unix", "X"+displayNum))
 }
 
+// testGTKAppCount keeps test application IDs unique: a registered application
+// can stay exported on D-Bus after Unref, so reusing its ID fails to register.
+var testGTKAppCount atomic.Uint64
+
 func requireGTKDisplayApp(t *testing.T) *gtk.Application {
 	t.Helper()
 	hasWayland := testHasUsableWaylandDisplay()
@@ -299,7 +305,7 @@ func requireGTKDisplayApp(t *testing.T) *gtk.Application {
 	if gdk.DisplayGetDefault() == nil {
 		t.Skip("GTK display not available (gdk.DisplayGetDefault returned nil)")
 	}
-	appID := AppID
+	appID := fmt.Sprintf("%s.Test%d", AppID, testGTKAppCount.Add(1))
 	gtkApp := gtk.NewApplication(&appID, gio.GApplicationNonUniqueValue)
 	if gtkApp == nil {
 		t.Fatal("gtk application creation failed")

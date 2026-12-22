@@ -12,6 +12,7 @@ package cef
 import (
 	"io/fs"
 	"net/http"
+	"os"
 	"sync"
 	"testing"
 	"testing/fstest"
@@ -203,7 +204,20 @@ func stubIdentityResourceHandler(t *testing.T) {
 // at baseline; P3 grants immutable headers only to version-validated
 // static bytes.
 
+// requireGeneratedSystemviews skips when the generated bundle is absent, like
+// the embedded asset tests. CI sets the variable, so a missing bundle fails there.
+func requireGeneratedSystemviews(t *testing.T) {
+	t.Helper()
+	if _, err := fs.Stat(assets.WebUIAssets, "systemviews/"+assets.ManifestName); err != nil {
+		if os.Getenv("DUMBER_REQUIRE_SYSTEMVIEWS_WASM") == "" {
+			t.Skipf("generated systemviews assets not present; run make build-systemviews: %v", err)
+		}
+		t.Fatalf("read embedded asset manifest: %v", err)
+	}
+}
+
 func TestAssetP1_ShellServes200CarriesNoStore(t *testing.T) {
+	requireGeneratedSystemviews(t)
 	stubIdentityResourceHandler(t)
 	h := newTestDumbSchemeHandler(t)
 	h.setAssets(assets.WebUIAssets)

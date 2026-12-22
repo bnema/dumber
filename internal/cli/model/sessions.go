@@ -4,6 +4,7 @@ package model
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/charmbracelet/bubbles/help"
@@ -580,8 +581,9 @@ func (m SessionsModel) renderSessionDetails(info entity.SessionInfo) string {
 	t := m.theme
 	var b strings.Builder
 
-	if info.State == nil {
-		b.WriteString(t.Subtle.Render("      No state data available"))
+	// ActivePane falls back to any page, so nil means the session has none.
+	if info.State.ActivePane() == nil {
+		b.WriteString(t.Subtle.Render("      No saved pages"))
 		return b.String()
 	}
 
@@ -589,15 +591,66 @@ func (m SessionsModel) renderSessionDetails(info entity.SessionInfo) string {
 	treeStyle := lipgloss.NewStyle().Foreground(t.Border)
 	leafStyle := lipgloss.NewStyle().Foreground(t.Muted)
 
-	// Render tabs as tree
-	for tabIdx, tab := range info.State.Tabs {
-		isLastTab := tabIdx == len(info.State.Tabs)-1
-
-		// Tab branch
-		branch := "├── "
-		if isLastTab {
-			branch = "└── "
+	const indent = "      "
+	windows := info.State.WindowSnapshots()
+	lastWithPages := 0
+	for i := range windows {
+		if windowHasPages(&windows[i]) {
+			lastWithPages = i
 		}
+	}
+	for i := range windows {
+		if !windowHasPages(&windows[i]) {
+			continue
+		}
+		prefix := indent
+		// A window level is only useful when the session has several windows.
+		if len(windows) > 1 {
+			isLastWindow := i == lastWithPages
+			fmt.Fprintf(&b, "%s%s%s %s\n",
+				prefix,
+				treeStyle.Render(treeBranch(isLastWindow)),
+				leafStyle.Render(styles.IconGlobe),
+				t.Normal.Render(fmt.Sprintf("Window %d", i+1)),
+			)
+			prefix += treeIndent(isLastWindow)
+		}
+		m.renderTabs(&b, windows[i].Tabs, prefix, t, treeStyle, leafStyle)
+	}
+
+	return b.String()
+}
+
+func windowHasPages(window *entity.WindowSnapshot) bool {
+	return slices.ContainsFunc(window.Tabs, func(tab entity.TabSnapshot) bool {
+		return len(tab.Workspace.Root.Panes()) > 0
+	})
+}
+
+func treeBranch(isLast bool) string {
+	if isLast {
+		return "└── "
+	}
+	return "├── "
+}
+
+func treeIndent(isLast bool) string {
+	if isLast {
+		return "    "
+	}
+	return "│   "
+}
+
+func (m SessionsModel) renderTabs(
+	b *strings.Builder,
+	tabs []entity.TabSnapshot,
+	prefix string,
+	t *styles.Theme,
+	treeStyle, leafStyle lipgloss.Style,
+) {
+	for i := range tabs {
+		tab := &tabs[i]
+		isLastTab := i == len(tabs)-1
 
 		tabIcon := styles.IconTab
 		if tab.IsPinned {
@@ -609,17 +662,16 @@ func (m SessionsModel) renderSessionDetails(info entity.SessionInfo) string {
 			tabName = "Tab"
 		}
 
-		fmt.Fprintf(&b, "      %s%s %s\n",
-			treeStyle.Render(branch),
+		fmt.Fprintf(b, "%s%s%s %s\n",
+			prefix,
+			treeStyle.Render(treeBranch(isLastTab)),
 			leafStyle.Render(tabIcon),
 			t.Normal.Render(tabName),
 		)
 
 		// Render panes under this tab
-		m.renderPaneTree(&b, &tab.Workspace, isLastTab, t, treeStyle, leafStyle)
+		m.renderPaneNode(b, tab.Workspace.Root, prefix+treeIndent(isLastTab), true, t, treeStyle, leafStyle)
 	}
-
-	return b.String()
 }
 
 func truncateLines(s string, maxLines int) string {
@@ -631,26 +683,6 @@ func truncateLines(s string, maxLines int) string {
 		return strings.Join(lines, "\n")
 	}
 	return strings.Join(lines[:maxLines], "\n")
-}
-
-func (m SessionsModel) renderPaneTree(
-	b *strings.Builder,
-	ws *entity.WorkspaceSnapshot,
-	isLastTab bool,
-	t *styles.Theme,
-	treeStyle, leafStyle lipgloss.Style,
-) {
-	if ws == nil || ws.Root == nil {
-		return
-	}
-
-	// Determine prefix for children
-	childPrefix := "      │   "
-	if isLastTab {
-		childPrefix = "          "
-	}
-
-	m.renderPaneNode(b, ws.Root, childPrefix, true, t, treeStyle, leafStyle)
 }
 
 func (m SessionsModel) renderPaneNode(
@@ -665,22 +697,15 @@ func (m SessionsModel) renderPaneNode(
 		return
 	}
 
-	branch := "├── "
-	if isLast {
-		branch = "└── "
-	}
+	branch := treeBranch(isLast)
 
 	if node.Pane != nil {
 		// Leaf node (actual pane)
-		pane := node.Pane
-		title := pane.Title
-		if title == "" {
-			title = pane.URI
-		}
-		// Truncate long titles
+		title := node.Pane.DisplayTitle()
+		// Truncate by rune so accented and CJK titles stay valid text.
 		const maxTitleLen = 50
-		if len(title) > maxTitleLen {
-			title = title[:maxTitleLen-3] + "..."
+		if runes := []rune(title); len(runes) > maxTitleLen {
+			title = string(runes[:maxTitleLen-3]) + "..."
 		}
 
 		fmt.Fprintf(b, "%s%s%s %s\n",
@@ -706,11 +731,7 @@ func (m SessionsModel) renderPaneNode(
 			t.Subtle.Render(splitType),
 		)
 
-		// Child prefix
-		childPrefix := prefix + "│   "
-		if isLast {
-			childPrefix = prefix + "    "
-		}
+		childPrefix := prefix + treeIndent(isLast)
 
 		// Render all children
 		for i, child := range node.Children {

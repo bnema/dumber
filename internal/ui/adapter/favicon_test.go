@@ -2,8 +2,10 @@ package adapter
 
 import (
 	"context"
+	"fmt"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 
 	"bnema.dev/dumber/internal/application/port"
 	portmocks "bnema.dev/dumber/internal/application/port/mocks"
@@ -179,6 +181,86 @@ func TestFaviconAdapterGetOrFetchProbesEngineAfterFallbackMemoryCacheHit(t *test
 	if calls != 1 {
 		t.Fatalf("expected single callback on engine miss, got %d", calls)
 	}
+}
+
+func TestFaviconAdapterLoadLooksUpStoredIconsInBackground(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const pages = 3 * maxConcurrentLookups
+		release := make(chan struct{})
+		var running atomic.Int32
+		resolver := portmocks.NewMockFaviconResolver(t)
+		resolver.EXPECT().Resolve(mock.Anything, mock.Anything, 0, mock.Anything).RunAndReturn(
+			func(context.Context, string, int, port.FaviconResolveOptions) (*port.ResolvedFavicon, error) {
+				running.Add(1)
+				<-release
+				running.Add(-1)
+				return nil, nil
+			}).Times(pages)
+		adapter := NewFaviconAdapterWithResolver(nil, resolver, nil, FaviconAdapterConfig{})
+		gtkQueue := make(chan func(), pages)
+		adapter.runOnGTK = func(fn func()) { gtkQueue <- fn }
+		fallback := &gdk.Texture{}
+		adapter.setTexture("example.com", fallback)
+
+		calls := 0
+		for i := range pages {
+			adapter.Load(t.Context(), fmt.Sprintf("https://example.com/page/%d", i), func(got *gdk.Texture) {
+				calls++
+				if got != fallback {
+					t.Error("expected the in-memory domain texture")
+				}
+			})
+		}
+		if calls != pages {
+			t.Fatalf("in-memory fallbacks delivered = %d, want %d before any lookup ends", calls, pages)
+		}
+		synctest.Wait()
+		if got := running.Load(); got != maxConcurrentLookups {
+			t.Fatalf("concurrent lookups = %d, want %d", got, maxConcurrentLookups)
+		}
+
+		close(release)
+		synctest.Wait()
+		if calls != pages {
+			t.Fatal("results must only be delivered on the GTK thread")
+		}
+		for range pages {
+			(<-gtkQueue)()
+		}
+		if calls != 2*pages {
+			t.Fatalf("callbacks = %d, want %d after GTK delivery", calls, 2*pages)
+		}
+	})
+}
+
+func TestFaviconAdapterLoadStopsWhenCanceled(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const pages = 3 * maxConcurrentLookups
+		resolver := portmocks.NewMockFaviconResolver(t)
+		// Only the lookups already running reach the resolver.
+		resolver.EXPECT().Resolve(mock.Anything, mock.Anything, 0, mock.Anything).RunAndReturn(
+			func(ctx context.Context, _ string, _ int, _ port.FaviconResolveOptions) (*port.ResolvedFavicon, error) {
+				<-ctx.Done()
+				return nil, ctx.Err()
+			}).Times(maxConcurrentLookups)
+		adapter := NewFaviconAdapterWithResolver(nil, resolver, nil, FaviconAdapterConfig{})
+		gtkQueue := make(chan func(), pages)
+		adapter.runOnGTK = func(fn func()) { gtkQueue <- fn }
+
+		ctx, cancel := context.WithCancel(t.Context())
+		for i := range pages {
+			adapter.Load(ctx, fmt.Sprintf("https://example.com/page/%d", i), func(*gdk.Texture) {
+				t.Error("a canceled lookup must not deliver")
+			})
+		}
+		synctest.Wait()
+		cancel()
+		synctest.Wait()
+		close(gtkQueue)
+		for fn := range gtkQueue {
+			fn()
+		}
+	})
 }
 
 func TestFaviconAdapterStoreFromWebKitWithOriginDoesNotAliasSameDomainSpecificPaths(t *testing.T) {

@@ -2058,17 +2058,7 @@ func (o *Omnibox) createFaviconImage(rawURL, fallbackIcon string) *gtk.Image {
 	favicon.AddCssClass("omnibox-favicon")
 
 	// Async load favicon from cache
-	if o.faviconAdapter != nil && rawURL != "" {
-		o.faviconAdapter.GetOrFetch(o.ctx, rawURL, func(texture *gdk.Texture) {
-			if texture != nil {
-				var cb glib.SourceFunc = func(data uintptr) bool {
-					favicon.SetFromPaintable(texture)
-					return false
-				}
-				glib.IdleAdd(&cb, 0)
-			}
-		})
-	}
+	loadFaviconInto(o.ctx, o.faviconAdapter, favicon, rawURL)
 
 	return favicon
 }
