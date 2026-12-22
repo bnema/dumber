@@ -39,6 +39,13 @@ func TestSessionGroupLabelWhenMidnightIsSkipped(t *testing.T) {
 	assert.Equal(t, "Yesterday", sessionGroupLabel(updated, now))
 }
 
+func TestSessionMaxListHeight(t *testing.T) {
+	assert.Equal(t, 330, sessionMaxListHeight(330, 0, 200, 50), "unknown window height keeps the budget")
+	assert.Equal(t, 330, sessionMaxListHeight(330, 1000, 200, 50), "tall window keeps the budget")
+	assert.Equal(t, 220, sessionMaxListHeight(330, 420, 200, 50), "short window leaves room for the footer")
+	assert.Equal(t, 50, sessionMaxListHeight(330, 210, 200, 50), "one row always stays visible")
+}
+
 func TestSessionGroupLabel(t *testing.T) {
 	paris, err := time.LoadLocation("Europe/Paris")
 	require.NoError(t, err)

@@ -164,6 +164,14 @@ func sessionContentHeight(naturalHeight, maxHeight int) int {
 	return naturalHeight
 }
 
+// sessionMaxListHeight caps the list so the whole modal fits in the window.
+func sessionMaxListHeight(budget, windowHeight, chrome, minHeight int) int {
+	if windowHeight <= 0 {
+		return budget
+	}
+	return min(budget, max(windowHeight-chrome, minHeight))
+}
+
 // sessionExpandedScrollTarget returns the smallest adjustment that reveals the
 // row and reports whether the current upper bound can represent it without
 // clamping. A row taller than the viewport is aligned to its top.

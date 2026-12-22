@@ -19,6 +19,7 @@ import (
 const (
 	sessionRowBoxSpacing       = 8
 	sessionPageIconSize        = 16
+	sessionBottomGap           = 24 // space kept below the modal in short windows
 	sessionGenericIcon         = "web-browser-symbolic"
 	sessionLayoutMaxFrameCount = 6
 )
@@ -83,6 +84,7 @@ type SessionManager struct {
 	deleteSessionUC *usecase.DeleteSessionUseCase
 	currentSession  func() entity.SessionID
 	favicons        func() *adapter.FaviconAdapter
+	windowHeight    func() int
 
 	onClose func()
 	onOpen  func(sessionID entity.SessionID)
@@ -102,11 +104,13 @@ type SessionManagerConfig struct {
 	CurrentSession  func() entity.SessionID // read at each use: it changes with the session
 	// Favicons is read at each use: the first window exists before the adapter.
 	Favicons func() *adapter.FaviconAdapter
-	UIScale  float64
-	Style    string
-	OnClose  func()
-	OnOpen   func(sessionID entity.SessionID)
-	OnToast  func(ctx context.Context, message string, level ToastLevel)
+	// WindowHeight returns the height the modal must fit in; 0 means unknown.
+	WindowHeight func() int
+	UIScale      float64
+	Style        string
+	OnClose      func()
+	OnOpen       func(sessionID entity.SessionID)
+	OnToast      func(ctx context.Context, message string, level ToastLevel)
 }
 
 func (sm *SessionManager) currentSessionID() entity.SessionID {
@@ -125,6 +129,7 @@ func NewSessionManager(ctx context.Context, cfg SessionManagerConfig) *SessionMa
 		deleteSessionUC: cfg.DeleteSessionUC,
 		currentSession:  cfg.CurrentSession,
 		favicons:        cfg.Favicons,
+		windowHeight:    cfg.WindowHeight,
 		onClose:         cfg.OnClose,
 		onOpen:          cfg.OnOpen,
 		onToast:         cfg.OnToast,
@@ -634,10 +639,15 @@ func (sm *SessionManager) resizeForContent() {
 	if sm.outerBox == nil || sm.scrolledWindow == nil || sm.listBox == nil {
 		return
 	}
-	width, _ := sm.requestedDimensions()
+	width, marginTop := sm.requestedDimensions()
 	contentHeight := MeasureWidgetHeight(&sm.listBox.Widget, width)
 	maxHeight := SessionManagerListDefaults.MaxVisibleRows*ScaleValue(DefaultRowHeights.Standard, sm.uiScale) +
 		ScaleValue(DefaultRowHeights.Divider, sm.uiScale)
+	if sm.windowHeight != nil {
+		chrome := marginTop + MeasureWidgetHeight(&sm.headerBox.Widget, width) +
+			MeasureWidgetHeight(&sm.footerBox.Widget, width) + ScaleValue(sessionBottomGap, sm.uiScale)
+		maxHeight = sessionMaxListHeight(maxHeight, sm.windowHeight(), chrome, ScaleValue(DefaultRowHeights.Standard, sm.uiScale))
+	}
 	contentHeight = sessionContentHeight(contentHeight, maxHeight)
 	SetScrolledWindowHeight(sm.scrolledWindow, contentHeight)
 	sm.outerBox.QueueResize()
