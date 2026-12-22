@@ -31,6 +31,7 @@ import (
 	"bnema.dev/dumber/internal/ui/coordinator"
 	contentcoord "bnema.dev/dumber/internal/ui/coordinator/content"
 	"bnema.dev/dumber/internal/ui/dispatcher"
+	"bnema.dev/dumber/internal/ui/gtktest"
 	"bnema.dev/dumber/internal/ui/input"
 	"bnema.dev/dumber/internal/ui/layout"
 	layoutmocks "bnema.dev/dumber/internal/ui/layout/mocks"
@@ -295,15 +296,15 @@ func requireGTKDisplayApp(t *testing.T) *gtk.Application {
 	hasWayland := testHasUsableWaylandDisplay()
 	hasX11 := testHasUsableX11Display()
 	if !hasWayland && !hasX11 {
-		t.Skip("GTK display not available (no DISPLAY/WAYLAND_DISPLAY socket)")
+		gtktest.SkipNoDisplay(t, "GTK display not available (no DISPLAY/WAYLAND_DISPLAY socket)")
 	}
 	// Only require X11 auth when X11 is the only usable allowed backend.
 	if testNeedsX11Auth() && !testHasX11Auth() {
-		t.Skip("GTK display not available (X11 authorization unavailable)")
+		gtktest.SkipNoDisplay(t, "GTK display not available (X11 authorization unavailable)")
 	}
 	EnsureAdwaitaInitialized()
 	if gdk.DisplayGetDefault() == nil {
-		t.Skip("GTK display not available (gdk.DisplayGetDefault returned nil)")
+		gtktest.SkipNoDisplay(t, "GTK display not available (gdk.DisplayGetDefault returned nil)")
 	}
 	appID := fmt.Sprintf("%s.Test%d", AppID, testGTKAppCount.Add(1))
 	gtkApp := gtk.NewApplication(&appID, gio.GApplicationNonUniqueValue)

@@ -88,6 +88,7 @@ docs/plans/
 scripts/*
 !scripts/generate-types.js
 !scripts/verify_purego_only.sh
+!scripts/run_headless.sh
 !scripts/stress_omnibox_callbacks.go
 !scripts/cef-gpu-diagnostics.sh
 !scripts/collect_first_presentation.sh

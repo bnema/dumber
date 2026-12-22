@@ -2,6 +2,7 @@
 package gtktest
 
 import (
+	"os"
 	"testing"
 	"time"
 
@@ -13,15 +14,32 @@ import (
 
 const mainThreadTimeout = 30 * time.Second
 
-// RunOnMain runs fn on the GTK main context and waits for it. It skips the test
-// when no display is available. As fn may run on another goroutine, use assert
+// RequireDisplay initializes GTK. Without a display it skips the test, or fails it
+// with DUMBER_REQUIRE_DISPLAY=1.
+func RequireDisplay(t *testing.T) {
+	t.Helper()
+	if !gtk.InitCheck() || gdk.DisplayGetDefault() == nil {
+		SkipNoDisplay(t, "GTK found no display")
+	}
+}
+
+// SkipNoDisplay skips a test that needs a display. With DUMBER_REQUIRE_DISPLAY=1,
+// set by scripts/run_headless.sh, it fails the test instead.
+func SkipNoDisplay(t *testing.T, reason string) {
+	t.Helper()
+	if os.Getenv("DUMBER_REQUIRE_DISPLAY") == "1" {
+		t.Fatalf("a display is required (DUMBER_REQUIRE_DISPLAY=1): %s", reason)
+	}
+	t.Skip(reason)
+}
+
+// RunOnMain runs fn on the GTK main context and waits for it. It needs a display,
+// see RequireDisplay. As fn may run on another goroutine, use assert
 // rather than require inside it. The timeout only covers a main context owned by
 // another thread: otherwise fn runs right here and nothing can interrupt it.
 func RunOnMain(t *testing.T, fn func()) {
 	t.Helper()
-	if !gtk.InitCheck() || gdk.DisplayGetDefault() == nil {
-		t.Skip("GTK display not available")
-	}
+	RequireDisplay(t)
 	done := make(chan struct{})
 	run := glib.SourceFunc(func(uintptr) bool {
 		defer close(done)

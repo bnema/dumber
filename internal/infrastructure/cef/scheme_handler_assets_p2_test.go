@@ -14,11 +14,12 @@ import (
 	"sync"
 	"testing"
 	"testing/fstest"
+	"testing/synctest"
 	"time"
 
-	"github.com/andybalholm/brotli"
 	purecef "bnema.dev/purego-cef/cef"
 	cefmocks "bnema.dev/purego-cef/cef/mocks"
+	"github.com/andybalholm/brotli"
 	"github.com/stretchr/testify/require"
 
 	"bnema.dev/dumber/assets"
@@ -322,49 +323,43 @@ func TestAssetP23_BlockedDecodeLeavesUnrelatedWorkUnaffected(t *testing.T) {
 }
 
 func TestAssetP23_CancelSuppressesContinuation(t *testing.T) {
-	stubIdentityResourceHandler(t)
-	wasm := []byte("\x00asm-cancel")
-	blocking := &blockingReadFileFS{
-		inner: fstest.MapFS{
-			"systemviews/systemviews.wasm.br": {Data: brotliCompressForTest(t, wasm)},
-		},
-		blockName: "systemviews/systemviews.wasm.br",
-		entered:   make(chan struct{}),
-		release:   make(chan struct{}),
-	}
-	h := newTestDumbSchemeHandler(t)
-	h.setAssets(blocking)
+	synctest.Test(t, func(t *testing.T) {
+		stubIdentityResourceHandler(t)
+		wasm := []byte("\x00asm-cancel")
+		blocking := &blockingReadFileFS{
+			inner: fstest.MapFS{
+				"systemviews/systemviews.wasm.br": {Data: brotliCompressForTest(t, wasm)},
+			},
+			blockName: "systemviews/systemviews.wasm.br",
+			entered:   make(chan struct{}),
+			release:   make(chan struct{}),
+		}
+		h := newTestDumbSchemeHandler(t)
+		h.setAssets(blocking)
 
-	cb := &contStubCallback{}
-	wh := h.handleAsset(mustParseURL(t, wasmURL(t))).(*systemviewWASMResourceHandler)
-	require.Equal(t, int32(1), wh.Open(nil, nil, cb))
-	<-blocking.entered
+		cb := &contStubCallback{}
+		wh := h.handleAsset(mustParseURL(t, wasmURL(t))).(*systemviewWASMResourceHandler)
+		require.Equal(t, int32(1), wh.Open(nil, nil, cb))
+		<-blocking.entered
 
-	// Canceling one waiter suppresses only its own continuation; the shared
-	// decode still completes for the bundle.
-	wh.Cancel()
-	close(blocking.release)
-	select {
-	case <-wh.done:
-	case <-time.After(30 * time.Second):
-		t.Fatal("canceled load did not finish")
-	}
-	require.Equal(t, http.StatusOK, wh.statusCode)
-	require.Equal(t, wasm, wh.data)
-	require.Zero(t, cb.count(), "canceled waiter must not resume CEF")
+		// Canceling one waiter suppresses only its own continuation; the shared
+		// decode still completes for the bundle.
+		wh.Cancel()
+		close(blocking.release)
+		synctest.Wait() // the load and its continuation decision are over
+		require.Equal(t, http.StatusOK, wh.statusCode)
+		require.Equal(t, wasm, wh.data)
+		require.Zero(t, cb.count(), "canceled waiter must not resume CEF")
 
-	// A later waiter on the same bundle is served from the completed decode
-	// and resumes normally.
-	cb2 := &contStubCallback{}
-	wh2 := h.handleAsset(mustParseURL(t, wasmURL(t))).(*systemviewWASMResourceHandler)
-	require.Equal(t, int32(1), wh2.Open(nil, nil, cb2))
-	select {
-	case <-wh2.done:
-	case <-time.After(30 * time.Second):
-		t.Fatal("post-cancel waiter did not complete")
-	}
-	require.Equal(t, wasm, wh2.data)
-	require.Equal(t, 1, cb2.count(), "later waiter must resume CEF normally")
+		// A later waiter on the same bundle is served from the completed decode
+		// and resumes normally.
+		cb2 := &contStubCallback{}
+		wh2 := h.handleAsset(mustParseURL(t, wasmURL(t))).(*systemviewWASMResourceHandler)
+		require.Equal(t, int32(1), wh2.Open(nil, nil, cb2))
+		synctest.Wait()
+		require.Equal(t, wasm, wh2.data)
+		require.Equal(t, 1, cb2.count(), "later waiter must resume CEF normally")
+	})
 }
 
 func TestAssetP23_ShutdownCompletesSafely(t *testing.T) {

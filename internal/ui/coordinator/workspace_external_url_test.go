@@ -8,9 +8,8 @@ import (
 	"bnema.dev/dumber/internal/domain/entity"
 	"bnema.dev/dumber/internal/ui/component"
 	contentcoord "bnema.dev/dumber/internal/ui/coordinator/content"
+	"bnema.dev/dumber/internal/ui/gtktest"
 	"bnema.dev/dumber/internal/ui/layout"
-	"bnema.dev/puregotk/v4/gdk"
-	"bnema.dev/puregotk/v4/gtk"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -69,9 +68,7 @@ func TestWorkspaceCoordinator_StackPaneWithURLWithoutOmniboxRollsBackAfterWebVie
 
 func stackURLTestCoordinator(t *testing.T, legacyURL string) (*WorkspaceCoordinator, *entity.Workspace) {
 	t.Helper()
-	if !gtk.InitCheck() || gdk.DisplayGetDefault() == nil {
-		t.Skip("GTK native display prerequisite unavailable")
-	}
+	gtktest.RequireDisplay(t)
 	ctx := context.Background()
 	factory := layout.NewGtkWidgetFactory()
 	ws := entity.NewWorkspace("ws-1", entity.NewPane("pane-1"))

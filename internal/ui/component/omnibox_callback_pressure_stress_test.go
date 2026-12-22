@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"bnema.dev/dumber/internal/ui/gtktest"
 	"bnema.dev/purego"
-	"bnema.dev/puregotk/v4/gdk"
 	"bnema.dev/puregotk/v4/glib"
 	"bnema.dev/puregotk/v4/gobject"
 	"bnema.dev/puregotk/v4/gtk"
@@ -30,13 +30,7 @@ func runGTKCallbackLifecycleStress(t *testing.T) {
 	ledgerPath := t.TempDir() + "/purego-callback-ledger.jsonl"
 	t.Setenv("PUREGO_CALLBACK_LEDGER", "1")
 	t.Setenv("PUREGO_CALLBACK_LEDGER_FILE", ledgerPath)
-	if !gtk.InitCheck() {
-		t.Skip("GTK native display prerequisite unavailable (gtk.InitCheck returned false)")
-	}
-	display := gdk.DisplayGetDefault()
-	if display == nil {
-		t.Skip("GTK native display prerequisite unavailable (no default GDK display)")
-	}
+	gtktest.RequireDisplay(t)
 	mainContext := glib.MainContextDefault()
 	require.NotNil(t, mainContext)
 	done := make(chan struct{})

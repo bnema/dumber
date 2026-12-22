@@ -231,6 +231,7 @@ make build
 | `make check` | Run local all-clear checks for tools, build, generated assets, tests, and constraints |
 | `make dev` | Run with `go run` |
 | `make test` | Run tests |
+| `make test-headless` | Run all tests, including GTK windows, on an invisible [NeferWL](https://git.bnema.dev/neferwl) screen |
 | `make lint` | Run the pinned golangci-lint version |
 | `make staticcheck` | Run Staticcheck with the pinned tool version |
 | `make verify-generated` | Verify tracked generated systemviews artifacts are committed |

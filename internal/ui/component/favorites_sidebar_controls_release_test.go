@@ -18,11 +18,11 @@ import (
 
 // runWindowTest runs fn with a sidebar in a real window that takes the focus.
 // It is opt-in, so that a plain go test never opens windows on the desktop in
-// use: run make test-gtk-windows on an isolated display.
+// use: run make test-headless.
 func runWindowTest(t *testing.T, fn func(h *controlsReleaseHarness)) {
 	t.Helper()
 	if os.Getenv("DUMBER_GTK_WINDOW_TESTS") != "1" {
-		t.Skip("opens real windows: set DUMBER_GTK_WINDOW_TESTS=1 on an isolated display")
+		t.Skip("opens real windows: run make test-headless")
 	}
 	gtktest.RunOnMain(t, func() {
 		h, done := newControlsReleaseHarness()
