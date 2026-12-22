@@ -128,13 +128,18 @@ func (fs *FavoritesSidebar) hideTagPrompt() {
 	if fs == nil || fs.tagPromptBox == nil {
 		return
 	}
+	hadFocus := fs.moveFocusToListFrom(fs.tagPromptBox)
 	fs.clearTagPromptContent()
 	fs.tagPromptBox.SetVisible(false)
+	formMode := fs.openFormMode()
 	fs.mu.Lock()
 	if !fs.destroyed && (fs.mode == favoritesSidebarModeCreateTag || fs.mode == favoritesSidebarModeBindTag) {
-		fs.mode = favoritesSidebarModeNone
+		fs.mode = formMode
 	}
 	fs.mu.Unlock()
+	if hadFocus && formMode != favoritesSidebarModeNone {
+		fs.focusForm()
+	}
 }
 
 func (fs *FavoritesSidebar) clearTagPromptContent() {

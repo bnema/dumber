@@ -350,6 +350,17 @@ func (fs *FavoritesSidebar) forgetTextInput(widget *gtk.Widget) {
 	fs.mu.Unlock()
 }
 
+// moveFocusToListFrom focuses the list if box holds the focus, and reports
+// whether it did. Call it before hiding box: GTK would otherwise leave the window
+// without focus, and the sidebar would stop receiving keys.
+func (fs *FavoritesSidebar) moveFocusToListFrom(box *gtk.Box) bool {
+	if fs.listBox == nil || box.GetStateFlags()&gtk.StateFlagFocusWithinValue == 0 {
+		return false
+	}
+	fs.listBox.GrabFocus()
+	return true
+}
+
 func (fs *FavoritesSidebar) focusSearch() {
 	if fs == nil {
 		return

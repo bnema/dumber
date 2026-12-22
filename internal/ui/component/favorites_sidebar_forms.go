@@ -163,6 +163,19 @@ func (fs *FavoritesSidebar) focusForm() {
 	}))
 }
 
+// openFormMode returns the mode of the displayed form, or none without a form.
+func (fs *FavoritesSidebar) openFormMode() favoritesSidebarMode {
+	if fs.formSaveButton == nil {
+		return favoritesSidebarModeNone
+	}
+	fs.mu.RLock()
+	defer fs.mu.RUnlock()
+	if fs.editingID != 0 {
+		return favoritesSidebarModeEdit
+	}
+	return favoritesSidebarModeAdd
+}
+
 // clearForm releases the form controls and forgets the pointers to them. Must be
 // called without fs.mu: removing a focused entry can run focus handlers.
 func (fs *FavoritesSidebar) clearForm() {
@@ -194,6 +207,7 @@ func (fs *FavoritesSidebar) cancelManagement() bool {
 	}
 	fs.mu.Unlock()
 	if fs.formBox != nil {
+		fs.moveFocusToListFrom(fs.formBox)
 		fs.formBox.SetVisible(false)
 	}
 	fs.clearForm()
@@ -214,7 +228,10 @@ func (fs *FavoritesSidebar) submitForm() bool {
 	uc := fs.favoritesUC
 	ctx := fs.ctx
 	fs.mu.RUnlock()
-	if uc == nil || (mode != favoritesSidebarModeAdd && mode != favoritesSidebarModeEdit) {
+	if mode != favoritesSidebarModeAdd && mode != favoritesSidebarModeEdit {
+		mode = fs.openFormMode() // a tag prompt may be open over the form
+	}
+	if uc == nil || mode == favoritesSidebarModeNone {
 		return false
 	}
 	url, title, shortcutText := fs.formValues()

@@ -257,6 +257,64 @@ func TestGTKFavoritesSidebarReleasesTagPrompt(t *testing.T) {
 	})
 }
 
+func TestGTKFavoritesSidebarKeepsKeyboardFocus(t *testing.T) {
+	runWindowTest(t, func(h *controlsReleaseHarness) {
+		fs := h.fs
+		settle := func() {
+			h.runIdle()
+			for glib.MainContextDefault().Iteration(false) {
+			}
+		}
+		for _, step := range []struct {
+			name        string
+			open, close func()
+		}{
+			{"tag created", fs.showCreateTagPrompt, func() { fs.createTag("news") }},
+			{"prompt canceled", fs.showCreateTagPrompt, func() { fs.cancelManagement() }},
+			{"form canceled", fs.beginEditForm, func() { fs.cancelManagement() }},
+			{"form saved", fs.beginEditForm, func() { fs.submitForm() }},
+		} {
+			step.open()
+			settle()
+			assert.True(t, fs.inTextEditContext(), step.name)
+			step.close()
+			settle()
+			assert.True(t, fs.listBox.HasFocus(), "%s: the list takes the focus back", step.name)
+			assert.True(t, fs.listHasFocus(), step.name)
+			assert.False(t, fs.inTextEditContext(), step.name)
+		}
+	})
+}
+
+func TestGTKFavoritesSidebarFormSurvivesTagPrompt(t *testing.T) {
+	runWindowTest(t, func(h *controlsReleaseHarness) {
+		fs := h.fs
+		for i, closePrompt := range []func(){
+			fs.hideTagPrompt,
+			func() { fs.createTag("news") },
+			func() {}, // Save with the prompt still open
+		} {
+			fs.beginEditForm()
+			fs.showCreateTagPrompt()
+			closePrompt()
+			h.runIdle()
+			if i < 2 {
+				assert.True(t, fs.formModeActive(), "the form is active again")
+				assert.True(t, fs.inTextEditContext(), "the form takes the focus back")
+			}
+			click(fs.formSaveButton)
+			assert.Len(t, h.uc.updateInputs, i+1, "Save works")
+			assertNoFormPointers(t, fs)
+			assert.Nil(t, fs.tagNameEntry)
+		}
+
+		fs.beginAddForm()
+		fs.showCreateTagPrompt()
+		fs.hideTagPrompt()
+		assert.Equal(t, favoritesSidebarModeAdd, fs.mode)
+	})
+}
+
 func TestGTKFavoritesSidebarDestroyReleasesControls(t *testing.T) {
 	runWindowTest(t, func(h *controlsReleaseHarness) {
 		fs := h.fs
