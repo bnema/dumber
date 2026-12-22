@@ -25,6 +25,21 @@ func appendOwnedRow(listBox *gtk.ListBox, row *gtk.ListBoxRow) {
 	row.Unref()
 }
 
+// appendStaticRow appends a row that only shows label, a newly created widget,
+// and cannot be selected.
+func appendStaticRow(listBox *gtk.ListBox, label *gtk.Label) {
+	row := gtk.NewListBoxRow()
+	if row == nil {
+		label.Unref()
+		return
+	}
+	row.SetSelectable(false)
+	row.SetCanFocus(false)
+	row.SetActivatable(false)
+	setOwnedRowChild(row, &label.Widget)
+	appendOwnedRow(listBox, row)
+}
+
 // borrowedRowAt returns the row at index, or nil. The list keeps the only
 // reference: do not use the row after the list may have been rebuilt.
 func borrowedRowAt(listBox *gtk.ListBox, index int) *gtk.ListBoxRow {

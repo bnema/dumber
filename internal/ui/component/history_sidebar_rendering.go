@@ -83,16 +83,7 @@ func (hs *HistorySidebar) showLoadingOrEmpty(listBox *gtk.ListBox, query string,
 	label.SetWrap(false)
 	label.SetXalign(0.0)
 
-	row := gtk.NewListBoxRow()
-	if row == nil {
-		label.Unref()
-		return
-	}
-	row.SetSelectable(false)
-	row.SetCanFocus(false)
-	row.SetActivatable(false)
-	setOwnedRowChild(row, &label.Widget)
-	appendOwnedRow(listBox, row)
+	appendStaticRow(listBox, label)
 }
 
 func noResultsText(query string) string {
@@ -116,16 +107,7 @@ func (hs *HistorySidebar) showEmptyState(listBox *gtk.ListBox, query string) {
 	label.SetWrap(false)
 	label.SetXalign(0.0)
 
-	row := gtk.NewListBoxRow()
-	if row == nil {
-		label.Unref()
-		return
-	}
-	row.SetSelectable(false)
-	row.SetCanFocus(false)
-	row.SetActivatable(false)
-	setOwnedRowChild(row, &label.Widget)
-	appendOwnedRow(listBox, row)
+	appendStaticRow(listBox, label)
 }
 
 // appendGroupHeader adds a non-selectable group header label to the list.
@@ -138,16 +120,7 @@ func (hs *HistorySidebar) appendGroupHeader(listBox *gtk.ListBox, labelText stri
 	label.SetXalign(0.0)
 	label.SetHexpand(true)
 
-	row := gtk.NewListBoxRow()
-	if row == nil {
-		label.Unref()
-		return
-	}
-	row.SetSelectable(false)
-	row.SetCanFocus(false)
-	row.SetActivatable(false)
-	setOwnedRowChild(row, &label.Widget)
-	appendOwnedRow(listBox, row)
+	appendStaticRow(listBox, label)
 }
 
 // appendEntryRow adds a selectable two-line entry row to the list.

@@ -235,16 +235,7 @@ func (fs *FavoritesSidebar) appendNoticeRow(listBox *gtk.ListBox, text string) {
 	label.AddCssClass("sidebar-empty")
 	label.AddCssClass("favorites-sidebar-empty")
 	label.SetXalign(0.0)
-	row := gtk.NewListBoxRow()
-	if row == nil {
-		label.Unref()
-		return
-	}
-	row.SetSelectable(false)
-	row.SetCanFocus(false)
-	row.SetActivatable(false)
-	setOwnedRowChild(row, &label.Widget)
-	appendOwnedRow(listBox, row)
+	appendStaticRow(listBox, label)
 }
 
 func (fs *FavoritesSidebar) appendFavoriteRow(listBox *gtk.ListBox, displayRow favoriteSidebarDisplayRow) {
