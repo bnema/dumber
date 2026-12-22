@@ -13,15 +13,16 @@ import (
 )
 
 const (
-	rendererBridgeMessageName                = "dumber.renderer_bridge"
-	rendererBridgeActionExplicitTextCopy     = "explicit_text_copy"
-	rendererBridgeActionFocusSync            = "focus_sync"
-	rendererBridgeActionEditableFocusChanged = "editable_focus_changed"
-	rendererBridgeActionPopupOpen            = "popup_open"
-	rendererBridgeActionPopupNavigate        = "popup_navigate"
-	rendererBridgeActionPopupClose           = "popup_close"
-	rendererBridgeActionReady                = "bridge_ready"
-	rendererBridgeExtensionName              = "dumber.renderer_bridge"
+	rendererBridgeMessageName                   = "dumber.renderer_bridge"
+	rendererBridgeActionExplicitTextCopy        = "explicit_text_copy"
+	rendererBridgeActionFocusSync               = "focus_sync"
+	rendererBridgeActionEditableFocusChanged    = "editable_focus_changed"
+	rendererBridgeActionFormControlFocusChanged = "form_control_focus_changed"
+	rendererBridgeActionPopupOpen               = "popup_open"
+	rendererBridgeActionPopupNavigate           = "popup_navigate"
+	rendererBridgeActionPopupClose              = "popup_close"
+	rendererBridgeActionReady                   = "bridge_ready"
+	rendererBridgeExtensionName                 = "dumber.renderer_bridge"
 )
 
 var newRendererBridgeProcessMessage = purecef.ProcessMessageCreate
@@ -79,7 +80,42 @@ func (*rendererBridgeProcessHandler) OnFocusedNodeChanged(_ purecef.Browser, fra
 		args.SetString(1, "0")
 	}
 	frame.SendProcessMessage(purecef.ProcessIDPidBrowser, message)
+	if isMouseEditedFormControl(node) {
+		message = newRendererBridgeProcessMessage(rendererBridgeMessageName)
+		if message == nil {
+			return
+		}
+		args = message.GetArgumentList()
+		if args != nil {
+			args.SetString(0, rendererBridgeActionFormControlFocusChanged)
+			args.SetString(1, "1")
+			frame.SendProcessMessage(purecef.ProcessIDPidBrowser, message)
+		}
+	}
 }
+func isMouseEditedFormControl(node purecef.Domnode) bool {
+	if node == nil {
+		return false
+	}
+	switch node.GetFormControlElementType() {
+	case purecef.DomFormControlTypeDomFormControlTypeInputCheckbox,
+		purecef.DomFormControlTypeDomFormControlTypeInputColor,
+		purecef.DomFormControlTypeDomFormControlTypeInputDate,
+		purecef.DomFormControlTypeDomFormControlTypeInputDatetimeLocal,
+		purecef.DomFormControlTypeDomFormControlTypeInputFile,
+		purecef.DomFormControlTypeDomFormControlTypeInputMonth,
+		purecef.DomFormControlTypeDomFormControlTypeInputRadio,
+		purecef.DomFormControlTypeDomFormControlTypeInputRange,
+		purecef.DomFormControlTypeDomFormControlTypeInputTime,
+		purecef.DomFormControlTypeDomFormControlTypeInputWeek,
+		purecef.DomFormControlTypeDomFormControlTypeSelectOne,
+		purecef.DomFormControlTypeDomFormControlTypeSelectMultiple:
+		return true
+	default:
+		return false
+	}
+}
+
 func (*rendererBridgeProcessHandler) OnProcessMessageReceived(
 	_ purecef.Browser, _ purecef.Frame, _ purecef.ProcessID, _ purecef.ProcessMessage,
 ) int32 {

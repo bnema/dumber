@@ -141,6 +141,7 @@ func (f *WebViewFactory) newWebView(ctx context.Context) (*WebView, error) {
 				wv.nativeWidget = popupRoot
 			}
 		}
+		wv.installSleepKeyHookOnGTKThread()
 		// Guard the render widget with the theme background until the first frame.
 		wv.applyBackgroundFlashGuard(nativeWidget)
 	})
