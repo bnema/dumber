@@ -2,6 +2,8 @@ package input
 
 import (
 	"context"
+	"fmt"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -55,6 +57,10 @@ func TestGlobalShortcutHandlerCallbackBudgetIsIndependentOfShortcutCount(t *test
 	}
 }
 
+// testAppCount keeps test application IDs unique: a registered application can
+// stay exported on D-Bus after Unref, so reusing its ID fails to register.
+var testAppCount atomic.Uint64
+
 func TestGlobalShortcutHandlerUsesDistinctNamedActionsAcrossReloads(t *testing.T) {
 	if !gtk.InitCheck() {
 		t.Skip("GTK native display prerequisite unavailable (gtk.InitCheck returned false)")
@@ -63,7 +69,7 @@ func TestGlobalShortcutHandlerUsesDistinctNamedActionsAcrossReloads(t *testing.T
 	if display == nil {
 		t.Skip("GTK native display prerequisite unavailable (no default GDK display)")
 	}
-	appID := "com.dumber.GlobalShortcutHandlerTest"
+	appID := fmt.Sprintf("com.dumber.GlobalShortcutHandlerTest%d", testAppCount.Add(1))
 	app := gtk.NewApplication(&appID, gio.GApplicationNonUniqueValue)
 	if app == nil {
 		t.Fatal("gtk application creation failed")
