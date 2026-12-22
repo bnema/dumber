@@ -545,6 +545,7 @@ func (h *handlerSet) OnLoadStart(_ purecef.Browser, frame purecef.Frame, _ purec
 		h.wv.endVimPageInteractionOnNavigation()
 		h.wv.mu.Lock()
 		h.wv.documentSeq++
+		h.wv.editableSeen = false
 		h.wv.formEdited = false
 		h.wv.faviconSourcePendingToken = 0
 		h.wv.faviconSourceCompletedDocumentSeq = 0
@@ -1217,6 +1218,7 @@ func (h *handlerSet) OnBeforeClose(browser purecef.Browser) {
 	h.wv.browser = nil
 	h.wv.browserID = 0
 	h.wv.host = nil
+	h.wv.editableSeen = false
 	h.wv.formEdited = false
 	h.wv.mediaCapture = false
 	h.wv.clearAppliedZoomCompensation()

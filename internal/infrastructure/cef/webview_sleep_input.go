@@ -13,8 +13,8 @@ const (
 	excludedModifierMask = commandModifierMask | gdk.AltMaskValue | gdkMod5Mask | gdk.HyperMaskValue
 )
 
-func keyPressEditsForm(keyval uint, state gdk.ModifierType, focusedEditable bool) bool {
-	if !focusedEditable || isBareModifier(keyval) || isNavigationKey(keyval) {
+func keyPressEditsForm(keyval uint, state gdk.ModifierType, editable bool) bool {
+	if !editable || isBareModifier(keyval) || isNavigationKey(keyval) {
 		return false
 	}
 	if isShiftInsert(keyval) && state&gdk.ShiftMaskValue != 0 && state&excludedModifierMask == 0 {
@@ -88,13 +88,12 @@ func (wv *WebView) installSleepKeyHookOnGTKThread() {
 		return
 	}
 	wv.sleepKeyController = controller
-	wv.sleepKeyWidget = wv.nativeWidget
 	controller.SetPropagationPhase(gtk.PhaseCaptureValue)
 	wv.sleepKeyPressedCb = func(_ gtk.EventControllerKey, keyval, _ uint, state gdk.ModifierType) bool {
 		wv.mu.RLock()
-		focused := wv.focusedEditable
+		editable := wv.editableSeen
 		wv.mu.RUnlock()
-		if keyPressEditsForm(keyval, state, focused) {
+		if keyPressEditsForm(keyval, state, editable) {
 			wv.markFormEdited()
 		}
 		return false
@@ -108,7 +107,7 @@ func (wv *WebView) disconnectSleepKeyHookOnGTKThread() {
 		return
 	}
 	controller := wv.sleepKeyController
-	widget := wv.sleepKeyWidget
+	widget := wv.nativeWidget
 	handlerID := wv.sleepKeyHandlerID
 	if controller != nil && handlerID != 0 {
 		controller.DisconnectSignal(handlerID)
@@ -117,7 +116,6 @@ func (wv *WebView) disconnectSleepKeyHookOnGTKThread() {
 		widget.RemoveController(&controller.EventController)
 	}
 	wv.sleepKeyController = nil
-	wv.sleepKeyWidget = nil
 	wv.sleepKeyHandlerID = 0
 	wv.sleepKeyPressedCb = nil
 }

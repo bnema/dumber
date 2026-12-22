@@ -104,9 +104,6 @@ func (h *handlerSet) RunContextMenu(
 				if wv.engine != nil {
 					copiedCallback = wv.engine.notifyClipboardCopied
 				}
-				if commandID, ok := commandIDByAction[item.Action]; ok && menuContext.IsEditable && isFormEditingCommand(commandID) {
-					wv.markFormEdited()
-				}
 				dispatchContextMenuSelection(wv.ctx, executor, callback, copiedCallback, commandIDByAction, item, menuContext)
 			},
 			func() {

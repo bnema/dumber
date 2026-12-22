@@ -121,7 +121,6 @@ type WebView struct {
 	popupSurface              *popupBridgeSurface
 	nativeWidget              *gtk.Widget
 	sleepKeyController        *gtk.EventControllerKey
-	sleepKeyWidget            *gtk.Widget
 	sleepKeyPressedCb         func(gtk.EventControllerKey, uint, uint, gdk.ModifierType) bool
 	sleepKeyHandlerID         uint
 	handlers                  *handlerSet
@@ -281,10 +280,13 @@ type WebView struct {
 	isLoading       bool
 	selectedText    string
 	focusedEditable bool
-	formEdited      bool
-	mediaCapture    bool
-	inputAttached   bool
-	bridgeNonce     string
+	// editableSeen stays set until the next document. focusedEditable is not enough to
+	// detect typing: frames in other processes report focus in no guaranteed order.
+	editableSeen  bool
+	formEdited    bool
+	mediaCapture  bool
+	inputAttached bool
+	bridgeNonce   string
 	// vimPageToken is the secret for the armed Vim page interaction; results
 	// carrying any other token are rejected. Empty when none is armed.
 	vimPageToken string
@@ -1750,6 +1752,7 @@ func (wv *WebView) setEditableFocus(editable bool) {
 	wv.mu.Lock()
 	previous := wv.focusedEditable
 	wv.focusedEditable = editable
+	wv.editableSeen = wv.editableSeen || editable
 	cb := wv.callbacks
 	var timer stoppableTimer
 	if editable {

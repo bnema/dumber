@@ -269,6 +269,14 @@ func TestSleepKeyHookDisablesCEFKeyboardHandler(t *testing.T) {
 	require.Nil(t, (&handlerSet{}).GetKeyboardHandler())
 }
 
+func TestEditableSeenSurvivesFocusMessagesOutOfOrder(t *testing.T) {
+	wv := newSleepTestView(7)
+	wv.setEditableFocus(true)
+	wv.setEditableFocus(false) // The frame that lost the focus reports last.
+	require.True(t, wv.editableSeen)
+	require.Equal(t, port.SleepBlockerNone, wv.SleepBlocker())
+}
+
 func TestWebViewSleepBlockerFocusAloneDoesNotBlock(t *testing.T) {
 	wv := newSleepTestView(7)
 	wv.setEditableFocus(true)
@@ -447,8 +455,8 @@ func TestSleepKeyHookDisconnectsDuringDestroy(t *testing.T) {
 	engine := &Engine{ctx: context.Background(), activity: NewRuntimeActivityTracker()}
 	wv := &WebView{
 		ctx: context.Background(), engine: engine, viewBridge: bridge,
-		nativeWidget: widget, focusedEditable: true,
-		gtkDispatch: func(fn func()) { fn() },
+		nativeWidget: widget,
+		gtkDispatch:  func(fn func()) { fn() },
 	}
 	wv.installSleepKeyHookOnGTKThread()
 	require.NotNil(t, wv.sleepKeyController)
@@ -458,7 +466,6 @@ func TestSleepKeyHookDisconnectsDuringDestroy(t *testing.T) {
 	require.True(t, wv.IsDestroyed())
 	require.Nil(t, wv.sleepKeyController)
 	require.Nil(t, wv.sleepKeyPressedCb)
-	require.Nil(t, wv.sleepKeyWidget)
 	require.Zero(t, wv.sleepKeyHandlerID)
 }
 
@@ -472,41 +479,38 @@ func TestSleepKeyHookUsesCapturePhaseAndDisconnects(t *testing.T) {
 	require.True(t, mainContext.Acquire())
 	defer mainContext.Release()
 
+	// No subtests: each one would run on another thread than GTK.
 	for _, popup := range []bool{false, true} {
-		t.Run(map[bool]string{false: "bridge widget", true: "popup overlay"}[popup], func(t *testing.T) {
-			widget := &gtk.NewBox(gtk.OrientationVerticalValue, 0).Widget
-			if popup {
-				overlay := gtk.NewOverlay()
-				require.NotNil(t, overlay)
-				overlay.SetChild(widget)
-				widget = &overlay.Widget
-			}
-			wv := &WebView{nativeWidget: widget, focusedEditable: true}
-			wv.installSleepKeyHookOnGTKThread()
-			controller := wv.sleepKeyController
-			wv.installSleepKeyHookOnGTKThread()
-			require.Same(t, controller, wv.sleepKeyController, "installation is idempotent")
-			require.NotNil(t, wv.sleepKeyController)
-			require.NotNil(t, wv.sleepKeyPressedCb)
-			require.NotZero(t, wv.sleepKeyHandlerID)
-			require.Same(t, widget, wv.sleepKeyWidget)
-			require.Equal(t, gtk.PhaseCaptureValue, wv.sleepKeyController.GetPropagationPhase())
-			require.Equal(t, widget.GoPointer(), wv.sleepKeyController.GetWidget().GoPointer())
+		widget := &gtk.NewBox(gtk.OrientationVerticalValue, 0).Widget
+		if popup {
+			overlay := gtk.NewOverlay()
+			require.NotNil(t, overlay)
+			overlay.SetChild(widget)
+			widget = &overlay.Widget
+		}
+		wv := &WebView{nativeWidget: widget, editableSeen: true}
+		wv.installSleepKeyHookOnGTKThread()
+		controller := wv.sleepKeyController
+		wv.installSleepKeyHookOnGTKThread()
+		require.Same(t, controller, wv.sleepKeyController, "installation is idempotent")
+		require.NotNil(t, wv.sleepKeyController)
+		require.NotNil(t, wv.sleepKeyPressedCb)
+		require.NotZero(t, wv.sleepKeyHandlerID)
+		require.Equal(t, gtk.PhaseCaptureValue, wv.sleepKeyController.GetPropagationPhase())
+		require.Equal(t, widget.GoPointer(), wv.sleepKeyController.GetWidget().GoPointer())
 
-			handler := wv.sleepKeyPressedCb
-			require.False(t, handler(*wv.sleepKeyController, uint(gdk.KEY_v), 0, gdk.ControlMaskValue))
-			require.True(t, wv.formEdited)
-			wv.formEdited = false
-			require.False(t, handler(*wv.sleepKeyController, uint(gdk.KEY_c), 0, gdk.ControlMaskValue))
-			require.False(t, wv.formEdited)
+		handler := wv.sleepKeyPressedCb
+		require.False(t, handler(*wv.sleepKeyController, uint(gdk.KEY_v), 0, gdk.ControlMaskValue))
+		require.True(t, wv.formEdited)
+		wv.formEdited = false
+		require.False(t, handler(*wv.sleepKeyController, uint(gdk.KEY_c), 0, gdk.ControlMaskValue))
+		require.False(t, wv.formEdited)
 
-			wv.disconnectSleepKeyHookOnGTKThread()
-			require.Nil(t, wv.sleepKeyController)
-			require.Nil(t, wv.sleepKeyWidget)
-			require.Nil(t, wv.sleepKeyPressedCb)
-			require.Zero(t, wv.sleepKeyHandlerID)
-			wv.disconnectSleepKeyHookOnGTKThread()
-		})
+		wv.disconnectSleepKeyHookOnGTKThread()
+		require.Nil(t, wv.sleepKeyController)
+		require.Nil(t, wv.sleepKeyPressedCb)
+		require.Zero(t, wv.sleepKeyHandlerID)
+		wv.disconnectSleepKeyHookOnGTKThread()
 	}
 }
 
