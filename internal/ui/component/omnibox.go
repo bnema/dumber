@@ -894,16 +894,13 @@ func (o *Omnibox) initList() error {
 	o.listBox.SetSelectionMode(gtk.SelectionSingleValue)
 
 	rowSelectedCb := func(_ gtk.ListBox, rowPtr uintptr) {
-		row := gtk.ListBoxRowNewFromInternalPtr(rowPtr)
-		if row == nil {
-			o.mu.Lock()
-			o.selectedIndex = -1
-			o.mu.Unlock()
-		} else {
-			o.mu.Lock()
-			o.selectedIndex = listBoxRowIndex(row)
-			o.mu.Unlock()
+		index := -1
+		if rowPtr != 0 { // 0 when the selection is cleared
+			index = listBoxRowIndex(gtk.ListBoxRowNewFromInternalPtr(rowPtr))
 		}
+		o.mu.Lock()
+		o.selectedIndex = index
+		o.mu.Unlock()
 		o.updateGhostFromSelection()
 	}
 	o.retainedCallbacks = append(o.retainedCallbacks, rowSelectedCb)
