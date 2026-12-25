@@ -134,7 +134,7 @@
 | `workspace.browsing_contexts.open_in_new_pane` | bool | `true` | |
 | `workspace.browsing_contexts.follow_pane_context` | bool | `true` | |
 | `workspace.browsing_contexts.blank_target_behavior` | string | `split` | `split`, `stacked`, `tabbed`; middle-click always opens a background stacked pane |
-| `workspace.browsing_contexts.min_split_width` | int | `1200` | >= 0 px; a pane (or its whole stack) narrower than this opens a stacked pane instead of a left/right split; `0` always splits |
+| `workspace.browsing_contexts.min_split_width` | int | `1600` | >= 0 px; a pane (or its whole stack) narrower than this opens a stacked pane instead of a left/right split; `0` always splits |
 | `workspace.browsing_contexts.enable_smart_detection` | bool | `true` | |
 | `workspace.browsing_contexts.oauth_auto_close` | bool | `true` | |
 | `workspace.styling.border_width` | int | `1` | |
