@@ -122,61 +122,6 @@ func (*StackedPaneManager) addPaneToStack(
 	return nil
 }
 
-// NavigateStack moves to the next or previous pane in a stack.
-// Returns the pane ID that became active.
-func (spm *StackedPaneManager) NavigateStack(
-	ctx context.Context,
-	wsView *WorkspaceView,
-	currentPaneID entity.PaneID,
-	direction string,
-) (entity.PaneID, error) {
-	log := logging.FromContext(ctx)
-
-	tr := wsView.TreeRenderer()
-	if tr == nil {
-		return "", errors.New("tree renderer not available")
-	}
-
-	stackedView := tr.GetStackedViewForPane(string(currentPaneID))
-	if stackedView == nil {
-		return "", ErrStackNotFound
-	}
-
-	// Only navigate if there are multiple panes
-	if stackedView.Count() <= 1 {
-		log.Debug().Msg("only one pane in stack, nothing to navigate")
-		return currentPaneID, nil
-	}
-
-	var err error
-	switch direction {
-	case "up":
-		err = stackedView.NavigatePrevious(ctx)
-	case "down":
-		err = stackedView.NavigateNext(ctx)
-	default:
-		return "", errors.New("invalid direction: use 'up' or 'down'")
-	}
-	if err != nil {
-		return "", err
-	}
-
-	// Get the newly active pane's widget to find its ID
-	// We need to find which pane is now at the active index
-	activeIndex := stackedView.ActiveIndex()
-
-	// Find the pane ID at this index by looking through registered panes
-	// This is a bit indirect but works with the current architecture
-	log.Debug().
-		Str("current_pane", string(currentPaneID)).
-		Str("direction", direction).
-		Int("new_index", activeIndex).
-		Msg("navigated stack")
-
-	// Return empty - caller should update based on domain model
-	return "", nil
-}
-
 // SetStackActiveCallback sets up the callback for when a stack pane is clicked.
 func (spm *StackedPaneManager) SetStackActiveCallback(
 	wsView *WorkspaceView,
@@ -203,10 +148,4 @@ func (spm *StackedPaneManager) GetStackedView(wsView *WorkspaceView, paneID enti
 		return nil
 	}
 	return tr.GetStackedViewForPane(string(paneID))
-}
-
-// IsStacked returns true if the pane is in a stack with multiple panes.
-func (spm *StackedPaneManager) IsStacked(wsView *WorkspaceView, paneID entity.PaneID) bool {
-	sv := spm.GetStackedView(wsView, paneID)
-	return sv != nil && sv.Count() > 1
 }

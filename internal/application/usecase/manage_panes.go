@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 
@@ -583,8 +584,13 @@ func (uc *ManagePanesUseCase) closeStackedPane(
 
 	// If more than 2 panes in stack, just remove this one
 	if len(stackNode.Children) > 2 {
+		wasVisible := slices.Index(stackNode.Children, paneNode) == stackNode.ActiveStackIndex
 		if err := uc.RemoveFromStack(ctx, stackNode, paneID); err != nil {
 			return nil, fmt.Errorf("failed to remove pane from stack: %w", err)
+		}
+		// A closed popup gives way to the page that opened it, not to its neighbor.
+		if opener := stackIndexOfOpener(stackNode, paneNode.Pane); wasVisible && opener >= 0 {
+			stackNode.ActiveStackIndex = opener
 		}
 
 		// Update active pane if we closed the active one
@@ -654,6 +660,17 @@ func (uc *ManagePanesUseCase) closeStackedPane(
 
 	// Should not happen: stack with less than 2 children
 	return nil, fmt.Errorf("invalid stack: has %d children", len(stackNode.Children))
+}
+
+// stackIndexOfOpener returns the index in the stack of the pane that opened the
+// given popup, or -1.
+func stackIndexOfOpener(stackNode *entity.PaneNode, popup *entity.Pane) int {
+	if popup.ParentPaneID == nil {
+		return -1
+	}
+	return slices.IndexFunc(stackNode.Children, func(child *entity.PaneNode) bool {
+		return child.Pane != nil && child.Pane.ID == *popup.ParentPaneID
+	})
 }
 
 // Focus sets the active pane in the workspace.
@@ -1228,23 +1245,18 @@ func (uc *ManagePanesUseCase) RemoveFromStack(ctx context.Context, stackNode *en
 	}
 
 	// Find and remove the pane
-	var removed bool
-	newChildren := make([]*entity.PaneNode, 0, len(stackNode.Children))
-	for _, child := range stackNode.Children {
-		if child.Pane != nil && child.Pane.ID == paneID {
-			removed = true
-			continue
-		}
-		newChildren = append(newChildren, child)
-	}
-
-	if !removed {
+	removedIndex := slices.IndexFunc(stackNode.Children, func(child *entity.PaneNode) bool {
+		return child.Pane != nil && child.Pane.ID == paneID
+	})
+	if removedIndex < 0 {
 		return fmt.Errorf("pane not found in stack: %s", paneID)
 	}
+	stackNode.Children = slices.Concat(stackNode.Children[:removedIndex], stackNode.Children[removedIndex+1:])
 
-	stackNode.Children = newChildren
-
-	// Adjust active index
+	// Keep the active index on the same pane, or in range if that pane is gone
+	if removedIndex < stackNode.ActiveStackIndex {
+		stackNode.ActiveStackIndex--
+	}
 	if stackNode.ActiveStackIndex >= len(stackNode.Children) {
 		stackNode.ActiveStackIndex = len(stackNode.Children) - 1
 	}

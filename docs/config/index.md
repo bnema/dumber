@@ -653,6 +653,8 @@ desc = "Open floating pane on GitHub"
 | `workspace.browsing_contexts.enable_smart_detection` | bool | `true` | - | Use window properties to refine browsing-context classification |
 | `workspace.browsing_contexts.oauth_auto_close` | bool | `true` | - | Auto-close OAuth browsing contexts after success |
 
+Middle-clicking a link in a workspace pane (or `Ctrl`+click with WebKit) opens it in a stacked pane below the current one, without switching to it, whatever `blank_target_behavior` says. With CEF, the page loads when its pane is first shown.
+
 ### Workspace Styling
 
 | Key | Type | Default | Description |
