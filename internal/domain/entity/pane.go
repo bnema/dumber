@@ -40,7 +40,7 @@ type Pane struct {
 
 	// Popup-specific fields
 	IsRelated    bool    // Shares context with parent
-	ParentPaneID *PaneID // Parent pane if this is a related popup
+	ParentPaneID *PaneID // Pane that opened this one, if any; does not imply IsRelated
 	AutoClose    bool    // Auto-close on OAuth success
 	RequestID    string  // Request ID for popup tracking
 }

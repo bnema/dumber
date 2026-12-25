@@ -12,6 +12,33 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestTabCoordinator_CloseTabInBackgroundKeepsShownTab(t *testing.T) {
+	ctx := context.Background()
+	tabs := entity.NewTabList()
+	for _, id := range []string{"background", "shown", "other"} {
+		tabs.Add(entity.NewTab(entity.TabID(id), entity.WorkspaceID("ws-"+id), entity.NewPane(entity.PaneID("pane-"+id))))
+	}
+	tabs.SetActive("background")
+	tabs.SetActive("shown")
+	coord := NewTabCoordinator(ctx, TabCoordinatorConfig{TabsUC: usecase.NewManageTabsUseCase(counterIDGen(), nil)})
+	var closed []entity.TabID
+	coord.SetOnTabClosed(func(_ context.Context, _ TabTarget, tab *entity.Tab) { closed = append(closed, tab.ID) })
+	switched := 0
+	coord.SetOnTabSwitched(func(context.Context, TabTarget, *entity.Tab) { switched++ })
+
+	require.NoError(t, coord.CloseTab(ctx, TabTarget{Tabs: tabs}, "background"))
+
+	assert.Equal(t, []entity.TabID{"background"}, closed)
+	assert.Equal(t, entity.TabID("shown"), tabs.ActiveTabID)
+	assert.Empty(t, tabs.PreviousActiveTabID, "a closed tab cannot be switched back to")
+	assert.Zero(t, switched)
+	assert.Equal(t, 2, tabs.Count())
+
+	require.NoError(t, coord.CloseTab(ctx, TabTarget{Tabs: tabs}, "shown"))
+	assert.Equal(t, entity.TabID("other"), tabs.ActiveTabID)
+	assert.Equal(t, 1, switched)
+}
+
 // TestTabCoordinator_CloseTargetEmptyDoesNotQuitGlobally verifies that
 // closing the only tab in one window fires onCurrentWindowEmpty and does NOT
 // call onQuit when another browser window still has tabs.

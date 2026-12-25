@@ -379,11 +379,16 @@ func (a *App) releaseTabWorkspace(ctx context.Context, tab *entity.Tab) {
 		bw.modeToaster.release()
 	}
 	if a.contentCoord != nil && tab.Workspace != nil {
+		wsView := a.workspaceViews[tab.ID]
 		for _, pane := range tab.Workspace.AllPanes() {
 			if pane == nil {
 				continue
 			}
+			if wsView != nil {
+				wsView.HidePaneOverlays(pane.ID)
+			}
 			a.contentCoord.ReleaseWebView(ctx, pane.ID)
+			a.clearPaneState(pane.ID)
 		}
 	}
 	a.dropWorkspaceView(tab.ID)

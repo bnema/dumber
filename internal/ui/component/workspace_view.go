@@ -583,6 +583,20 @@ func (wv *WorkspaceView) UnregisterPaneView(paneID entity.PaneID) {
 	wv.updateSinglePaneModeInternal()
 }
 
+// HidePaneOverlays closes the find bar and the omnibox shown in a pane. Call it
+// before the WebView they act on is released.
+func (wv *WorkspaceView) HidePaneOverlays(paneID entity.PaneID) {
+	wv.mu.Lock()
+	defer wv.mu.Unlock()
+
+	if wv.findBar != nil && wv.findBarPaneID == paneID {
+		wv.hideFindBarInternal()
+	}
+	if wv.omnibox != nil && wv.omniboxPaneID == paneID {
+		wv.hideOmniboxInternal()
+	}
+}
+
 // GetRootWidget returns the current root widget of the workspace.
 // This is useful for incremental operations that need to modify the tree.
 func (wv *WorkspaceView) GetRootWidget() layout.Widget {
