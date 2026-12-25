@@ -292,7 +292,7 @@ func TestResolveImageData(t *testing.T) {
 func TestWebkitMenuDelegator_OpenLinkNewTab(t *testing.T) {
 	var gotURI string
 	wv := &WebView{
-		OnLinkMiddleClick: func(uri string) bool {
+		OnLinkOpenNewPane: func(uri string) bool {
 			gotURI = uri
 			return true
 		},
@@ -306,7 +306,7 @@ func TestWebkitMenuDelegator_OpenLinkNewTab(t *testing.T) {
 
 func TestWebkitMenuDelegator_OpenLinkNewTabRequiresHandlerSuccess(t *testing.T) {
 	wv := &WebView{
-		OnLinkMiddleClick: func(string) bool {
+		OnLinkOpenNewPane: func(string) bool {
 			return false
 		},
 	}

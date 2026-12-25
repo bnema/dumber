@@ -36,6 +36,29 @@ func (spm *StackedPaneManager) AddPaneToStack(
 	newPaneView *PaneView,
 	title string,
 ) error {
+	return spm.addPaneToStack(ctx, wsView, activePaneID, newPaneView, title, false)
+}
+
+// AddPaneToStackInBackground adds a pane right below sourcePaneID in its stack
+// without changing which pane is visible.
+func (spm *StackedPaneManager) AddPaneToStackInBackground(
+	ctx context.Context,
+	wsView *WorkspaceView,
+	sourcePaneID entity.PaneID,
+	newPaneView *PaneView,
+	title string,
+) error {
+	return spm.addPaneToStack(ctx, wsView, sourcePaneID, newPaneView, title, true)
+}
+
+func (*StackedPaneManager) addPaneToStack(
+	ctx context.Context,
+	wsView *WorkspaceView,
+	activePaneID entity.PaneID,
+	newPaneView *PaneView,
+	title string,
+	background bool,
+) error {
 	log := logging.FromContext(ctx)
 
 	// Get the StackedView containing the active pane
@@ -76,7 +99,16 @@ func (spm *StackedPaneManager) AddPaneToStack(
 		Int("stack_size_before", stackedView.Count()).
 		Msg("StackedPaneManager: inserting pane after active position")
 
-	stackedView.InsertPaneAfter(ctx, currentActiveIndex, string(newPaneView.PaneID()), title, "", widget)
+	paneID := string(newPaneView.PaneID())
+	if background {
+		sourceIndex := stackedView.FindPaneIndex(string(activePaneID))
+		if sourceIndex < 0 {
+			return ErrStackNotFound
+		}
+		stackedView.InsertPaneAfterInBackground(ctx, sourceIndex, paneID, title, "", widget)
+	} else {
+		stackedView.InsertPaneAfter(ctx, currentActiveIndex, paneID, title, "", widget)
+	}
 
 	// Register the new pane in the TreeRenderer's tracking
 	tr.RegisterPaneInStack(string(newPaneView.PaneID()), stackedView)

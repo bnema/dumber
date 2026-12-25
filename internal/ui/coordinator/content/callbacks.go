@@ -116,6 +116,9 @@ func (c *Coordinator) setupWebViewCallbacks(ctx context.Context, paneID entity.P
 	callbacks.OnLinkMiddleClick = func(uri string) bool {
 		return c.handleLinkMiddleClick(ctx, paneID, uri)
 	}
+	callbacks.OnLinkOpenNewPane = func(uri string) bool {
+		return c.handleLinkOpenNewPane(ctx, paneID, uri)
+	}
 
 	// Fullscreen handlers for idle inhibition
 	callbacks.OnEnterFullscreen = func() bool {

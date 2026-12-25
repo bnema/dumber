@@ -188,6 +188,7 @@ type WebView struct {
 	OnCreate                   func(PopupRequest) *WebView // Return new WebView or nil to block popup
 	OnReadyToShow              func()                      // Called when popup is ready to display
 	OnLinkMiddleClick          func(uri string) bool       // Return true if handled (blocks navigation)
+	OnLinkOpenNewPane          func(uri string) bool       // Context menu "open in new tab"
 	OnEnterFullscreen          func() bool                 // Return true to prevent fullscreen
 	OnLeaveFullscreen          func() bool                 // Return true to prevent leaving fullscreen
 	OnAudioStateChanged        func(playing bool)          // Called when audio playback starts/stops
@@ -1807,6 +1808,7 @@ func (wv *WebView) SetCallbacks(callbacks *port.WebViewCallbacks) {
 		wv.OnWebProcessTerminated = nil
 		wv.OnPermissionRequest = nil
 		wv.OnLinkMiddleClick = nil
+		wv.OnLinkOpenNewPane = nil
 		wv.OnEnterFullscreen = nil
 		wv.OnLeaveFullscreen = nil
 		wv.OnAudioStateChanged = nil
@@ -1853,6 +1855,7 @@ func (wv *WebView) SetCallbacks(callbacks *port.WebViewCallbacks) {
 	}
 	wv.OnPermissionRequest = callbacks.OnPermissionRequest
 	wv.OnLinkMiddleClick = callbacks.OnLinkMiddleClick
+	wv.OnLinkOpenNewPane = callbacks.OnLinkOpenNewPane
 	wv.OnEnterFullscreen = callbacks.OnEnterFullscreen
 	wv.OnLeaveFullscreen = callbacks.OnLeaveFullscreen
 	wv.OnAudioStateChanged = callbacks.OnAudioStateChanged
@@ -2055,6 +2058,7 @@ func (wv *WebView) DestroyWithPolicy(policy string) {
 	wv.OnCreate = nil
 	wv.OnReadyToShow = nil
 	wv.OnLinkMiddleClick = nil
+	wv.OnLinkOpenNewPane = nil
 	wv.OnEnterFullscreen = nil
 	wv.OnLeaveFullscreen = nil
 	wv.OnAudioStateChanged = nil
@@ -2122,6 +2126,7 @@ func (wv *WebView) ResetForPoolReuse() {
 	wv.OnCreate = nil
 	wv.OnReadyToShow = nil
 	wv.OnLinkMiddleClick = nil
+	wv.OnLinkOpenNewPane = nil
 	wv.OnEnterFullscreen = nil
 	wv.OnLeaveFullscreen = nil
 	wv.OnAudioStateChanged = nil

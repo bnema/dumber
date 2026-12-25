@@ -165,7 +165,7 @@ func TestIsNavigableVimHintURL(t *testing.T) {
 
 func newVimResultWebView(opened *string, ended *int) *WebView {
 	return &WebView{ctx: context.Background(), uri: "https://site.test/", callbacks: &port.WebViewCallbacks{
-		OnLinkMiddleClick:         func(uri string) bool { *opened = uri; return true },
+		OnLinkOpenNewPane:         func(uri string) bool { *opened = uri; return true },
 		OnVimPageInteractionEnded: func() { *ended++ },
 	}}
 }
