@@ -1231,6 +1231,7 @@ func (c *WorkspaceCoordinator) finalizePaneClose(
 	}
 
 	log := logging.FromContext(ctx)
+	wsView.HidePaneOverlays(paneID)
 
 	if closeCtx.parentNode != nil {
 		var closeErr error

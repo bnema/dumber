@@ -646,13 +646,26 @@ func (a *App) closeTabOfPane(ctx context.Context, paneID entity.PaneID) error {
 	return a.closeTabInPlace(ctx, bw, tab.ID)
 }
 
-// closeTabInPlace closes a tab of bw, which may be a window in the background:
-// the focused window stays the same.
+// closeTabInPlace closes a tab of bw, which may be a window in the background.
 func (a *App) closeTabInPlace(ctx context.Context, bw *browserWindow, tabID entity.TabID) error {
+	return a.keepingFocusedWindow(func() error {
+		return a.tabCoord.CloseTab(ctx, a.ensureTabTargetForBrowserWindow(bw), tabID)
+	})
+}
+
+// closePaneInPlace closes a pane, which may be in a tab or a window in the
+// background.
+func (a *App) closePaneInPlace(ctx context.Context, paneID entity.PaneID) error {
+	return a.keepingFocusedWindow(func() error { return a.wsCoord.ClosePaneByID(ctx, paneID) })
+}
+
+// keepingFocusedWindow runs a change that may be in a background window. Showing
+// another tab there or leaving its Vim mode activates that window: go back to
+// the focused one, unless it was closed.
+func (a *App) keepingFocusedWindow(change func() error) error {
 	focused := a.lastFocusedBrowserWindow()
-	err := a.tabCoord.CloseTab(ctx, a.ensureTabTargetForBrowserWindow(bw), tabID)
-	// Showing the next tab of bw has activated it.
-	if focused != nil && focused != bw && a.lastFocusedWindowID != focused.id {
+	err := change()
+	if focused != nil && a.lastFocusedWindowID != focused.id && a.browserWindows[focused.id] == focused {
 		a.activateBrowserWindow(focused)
 		a.syncFloatingFocus()
 	}
@@ -3409,7 +3422,7 @@ func (a *App) initWorkspaceCoordinator(
 	})
 	a.wsCoord.SetOnCloseLastPane(a.closeTabOfPane)
 	a.wsCoord.SetOnStateChanged(a.MarkDirty)
-	a.contentCoord.SetOnClosePane(a.wsCoord.ClosePaneByID)
+	a.contentCoord.SetOnClosePane(a.closePaneInPlace)
 }
 
 // initCoordinators initializes all coordinators and wires their callbacks.

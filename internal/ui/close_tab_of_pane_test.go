@@ -15,6 +15,7 @@ import (
 	"bnema.dev/dumber/internal/ui/component"
 	contentcoord "bnema.dev/dumber/internal/ui/coordinator/content"
 	"bnema.dev/dumber/internal/ui/gtktest"
+	"bnema.dev/dumber/internal/ui/input"
 	"bnema.dev/dumber/internal/ui/layout"
 )
 
@@ -105,8 +106,19 @@ type closablePopupWebView struct {
 func TestApp_ClosePopupPaneInBackground(t *testing.T) {
 	gtktest.RequireDisplay(t)
 	ctx := context.Background()
-	for _, shown := range []entity.TabID{"shown", "first"} {
-		t.Run("popup window shows "+string(shown), func(t *testing.T) {
+	tests := []struct {
+		name     string
+		shown    entity.TabID
+		editable bool
+		wantMode input.Mode
+	}{
+		{name: "in a hidden tab", shown: "shown", editable: true, wantMode: input.ModeVim},
+		{name: "in the shown tab", shown: "first", wantMode: input.ModeVim},
+		{name: "over a text field", shown: "first", editable: true, wantMode: input.ModeNormal},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			shown, editable := tt.shown, tt.editable
 			app, focused, other := newBackgroundCloseApp()
 			other.tabs.SetActive("first")
 			tab := other.tabs.Find("first")
@@ -169,18 +181,54 @@ func TestApp_ClosePopupPaneInBackground(t *testing.T) {
 			other.tabs.SetActive(shown)
 			other.keyboardHandler = newKeyboardHandlerInVimMode(t)
 			other.vimModePaneID = "popup"
+			other.keyboardHandler.SetOnModeChange(func(_, _ input.Mode) { app.activateBrowserWindow(other) })
+			// Going back to a page with a focused text field leaves Vim mode.
+			app.setPageEditableFocused("pane-first", editable)
 			closePopup()
 
 			assert.Equal(t, 1, tab.Workspace.PaneCount())
 			assert.Equal(t, entity.PaneID("pane-first"), tab.Workspace.ActivePaneID)
 			assert.Equal(t, shown, other.tabs.ActiveTabID)
 			assert.Same(t, focused, app.lastFocusedBrowserWindow())
-			// Vim mode belongs to the shown tab: a hidden one must not move it.
-			wantOwner := entity.PaneID("popup")
-			if shown == "first" {
-				wantOwner = "pane-first"
+			assert.Equal(t, tt.wantMode, other.keyboardHandler.Mode())
+			if tt.wantMode == input.ModeVim {
+				// Vim mode belongs to the shown tab: a hidden one must not move it.
+				wantOwner := entity.PaneID("popup")
+				if shown == "first" {
+					wantOwner = "pane-first"
+				}
+				assert.Equal(t, wantOwner, other.vimModePaneID)
 			}
-			assert.Equal(t, wantOwner, other.vimModePaneID)
 		})
 	}
+}
+
+func TestApp_KeepingFocusedWindow(t *testing.T) {
+	t.Run("change activates another window", func(t *testing.T) {
+		app, focused, other := newBackgroundCloseApp()
+		app.contentCoord = contentcoord.NewCoordinator(context.Background(), nil, nil, nil, nil, nil, nil, nil)
+		floating := &floatingWorkspaceSession{
+			paneID: "floating", pane: component.NewFloatingPane(nil, component.FloatingPaneOptions{}),
+		}
+		floating.pane.Show()
+		app.floatingSessions = floatingSessionRegistry{{tabID: "a", sessionID: floatingSessionIDDefault}: floating}
+		app.syncFloatingFocus()
+
+		// Showing another tab does both.
+		require.NoError(t, app.keepingFocusedWindow(func() error {
+			app.activateBrowserWindow(other)
+			app.syncFloatingFocus()
+			return nil
+		}))
+
+		assert.Same(t, focused, app.lastFocusedBrowserWindow())
+		override, ok := app.contentCoord.ActivePaneOverrideID()
+		assert.True(t, ok, "the floating pane of the focused window keeps the input")
+		assert.Equal(t, floating.paneID, override)
+	})
+	t.Run("change closes the focused window", func(t *testing.T) {
+		app, focused, _ := newBackgroundCloseApp()
+		require.NoError(t, app.keepingFocusedWindow(func() error { app.removeBrowserWindow(focused.id); return nil }))
+		assert.NotEqual(t, focused.id, app.lastFocusedWindowID, "a closed window cannot be focused again")
+	})
 }

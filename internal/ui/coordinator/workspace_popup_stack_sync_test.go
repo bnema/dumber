@@ -174,6 +174,14 @@ func TestWorkspaceCoordinator_CloseActivePaneClosesItsFindBar(t *testing.T) {
 	ctx := context.Background()
 	coord, ws := stackURLTestCoordinator(t, "")
 	_, wsView := coord.getActiveWS()
+	released := false
+	popupWV := mocks.NewMockWebView(t)
+	popupWV.EXPECT().ID().Return(port.WebViewID(12)).Maybe()
+	popupWV.EXPECT().Destroy().Run(func() {
+		released = true
+		assert.False(t, wsView.IsFindBarVisible(), "the find bar must let go of the page first")
+	}).Once()
+	coord.contentCoord.RegisterPopupWebView("popup", popupWV)
 	require.NoError(t, coord.InsertPopup(ctx, foregroundPopupInput()))
 	wsView.ShowFindBar(ctx)
 	require.True(t, wsView.IsFindBarVisible())
@@ -182,6 +190,7 @@ func TestWorkspaceCoordinator_CloseActivePaneClosesItsFindBar(t *testing.T) {
 
 	require.NoError(t, coord.ClosePaneByID(ctx, "popup"))
 
+	assert.True(t, released)
 	assert.False(t, wsView.IsFindBarVisible())
 	assert.Equal(t, []entity.PaneID{"pane-1"}, activated)
 	assert.Equal(t, entity.PaneID("pane-1"), ws.ActivePaneID)

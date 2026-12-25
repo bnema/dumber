@@ -573,14 +573,6 @@ func (wv *WorkspaceView) UnregisterPaneView(paneID entity.PaneID) {
 	wv.mu.Lock()
 	defer wv.mu.Unlock()
 
-	// These overlays go away with the pane they are shown in.
-	if wv.findBar != nil && wv.findBarPaneID == paneID {
-		wv.hideFindBarInternal()
-	}
-	if wv.omnibox != nil && wv.omniboxPaneID == paneID {
-		wv.hideOmniboxInternal()
-	}
-
 	// Call Cleanup on the PaneView to unparent widgets and clear callbacks
 	// This must happen before WebView.Destroy() is called
 	if pv, ok := wv.paneViews[paneID]; ok && pv != nil {
@@ -589,6 +581,20 @@ func (wv *WorkspaceView) UnregisterPaneView(paneID entity.PaneID) {
 
 	delete(wv.paneViews, paneID)
 	wv.updateSinglePaneModeInternal()
+}
+
+// HidePaneOverlays closes the find bar and the omnibox shown in a pane. Call it
+// before the WebView they act on is released.
+func (wv *WorkspaceView) HidePaneOverlays(paneID entity.PaneID) {
+	wv.mu.Lock()
+	defer wv.mu.Unlock()
+
+	if wv.findBar != nil && wv.findBarPaneID == paneID {
+		wv.hideFindBarInternal()
+	}
+	if wv.omnibox != nil && wv.omniboxPaneID == paneID {
+		wv.hideOmniboxInternal()
+	}
 }
 
 // GetRootWidget returns the current root widget of the workspace.
