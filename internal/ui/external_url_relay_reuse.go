@@ -32,16 +32,7 @@ func (a *App) reuseRelayPane(ctx context.Context, url string) bool {
 	}
 	log := logging.FromContext(ctx)
 
-	bw := a.browserWindowForPane(paneID)
-	var tab *entity.Tab
-	if bw != nil && bw.tabs != nil {
-		for _, candidate := range bw.tabs.Tabs {
-			if candidate != nil && candidate.Workspace != nil && candidate.Workspace.FindPane(paneID) != nil {
-				tab = candidate
-				break
-			}
-		}
-	}
+	bw, tab := a.tabForPane(paneID)
 	if tab == nil || a.navCoord == nil || a.contentCoord == nil {
 		a.externalRelayPanes.Forget(url)
 		return false

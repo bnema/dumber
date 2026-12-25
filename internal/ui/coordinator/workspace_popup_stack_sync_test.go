@@ -144,6 +144,49 @@ func TestWorkspaceCoordinator_ClosePopupInHiddenTab(t *testing.T) {
 	assert.Equal(t, []entity.PaneID{"pane-1"}, emptied, "the tab to close is the one of the pane")
 }
 
+func TestWorkspaceCoordinator_CloseInactivePaneKeepsOneActive(t *testing.T) {
+	ctx := context.Background()
+	coord, ws := stackURLTestCoordinator(t, "")
+	_, wsView := coord.getActiveWS()
+	for i, id := range []entity.PaneID{"second", "third"} {
+		wv := mocks.NewMockWebView(t)
+		wv.EXPECT().ID().Return(port.WebViewID(10 + i)).Maybe()
+		wv.EXPECT().Generation().Return(uint64(1)).Maybe()
+		wv.EXPECT().IsDestroyed().Return(false).Maybe()
+		wv.EXPECT().SetCallbacks(mock.Anything).Maybe()
+		wv.EXPECT().Destroy().Maybe()
+		coord.contentCoord.RegisterPopupWebView(id, wv)
+	}
+	second, third := splitPopupInput("second", "right"), splitPopupInput("third", "right")
+	third.ParentPaneID = "second"
+	require.NoError(t, coord.InsertPopup(ctx, second))
+	require.NoError(t, coord.InsertPopup(ctx, third))
+	require.NoError(t, wsView.SetActivePaneID("pane-1"))
+
+	require.NoError(t, coord.ClosePaneByID(ctx, "third"))
+
+	assert.Equal(t, entity.PaneID("pane-1"), ws.ActivePaneID)
+	assert.True(t, wsView.GetPaneView("pane-1").IsActive())
+	assert.False(t, wsView.GetPaneView("second").IsActive())
+}
+
+func TestWorkspaceCoordinator_CloseActivePaneClosesItsFindBar(t *testing.T) {
+	ctx := context.Background()
+	coord, ws := stackURLTestCoordinator(t, "")
+	_, wsView := coord.getActiveWS()
+	require.NoError(t, coord.InsertPopup(ctx, foregroundPopupInput()))
+	wsView.ShowFindBar(ctx)
+	require.True(t, wsView.IsFindBarVisible())
+	var activated []entity.PaneID
+	wsView.SetOnActivePaneChanged(func(id entity.PaneID) { activated = append(activated, id) })
+
+	require.NoError(t, coord.ClosePaneByID(ctx, "popup"))
+
+	assert.False(t, wsView.IsFindBarVisible())
+	assert.Equal(t, []entity.PaneID{"pane-1"}, activated)
+	assert.Equal(t, entity.PaneID("pane-1"), ws.ActivePaneID)
+}
+
 func TestWorkspaceCoordinator_ClosePopupReturnsToOpener(t *testing.T) {
 	ctx := context.Background()
 	coord, ws := stackURLTestCoordinator(t, "")

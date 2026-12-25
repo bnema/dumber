@@ -986,6 +986,7 @@ func (c *WorkspaceCoordinator) ClosePane(ctx context.Context) error {
 	closeCtx := c.captureIncrementalCloseContext(wsView, activePane)
 
 	// Now do domain changes
+	previousActive := ws.ActivePaneID
 	_, err := c.panesUC.Close(ctx, ws, activePane)
 	if err != nil {
 		log.Error().Err(err).Msg("failed to close pane")
@@ -996,6 +997,7 @@ func (c *WorkspaceCoordinator) ClosePane(ctx context.Context) error {
 		ctx,
 		wsView,
 		ws,
+		previousActive,
 		closingPaneID,
 		closeCtx,
 	)
@@ -1058,6 +1060,7 @@ func (c *WorkspaceCoordinator) ClosePaneByID(ctx context.Context, paneID entity.
 	closeCtx := c.captureIncrementalCloseContext(wsView, paneNode)
 
 	// Now do domain changes
+	previousActive := ws.ActivePaneID
 	_, err := c.panesUC.Close(ctx, ws, paneNode)
 	if err != nil {
 		log.Error().Err(err).Msg("failed to close pane")
@@ -1068,6 +1071,7 @@ func (c *WorkspaceCoordinator) ClosePaneByID(ctx context.Context, paneID entity.
 		ctx,
 		wsView,
 		ws,
+		previousActive,
 		paneID,
 		closeCtx,
 	)
@@ -1210,13 +1214,6 @@ func (c *WorkspaceCoordinator) doIncrementalClose(
 	// Release the closing pane's webview
 	c.contentCoord.ReleaseWebView(ctx, closingPaneID)
 
-	// Activate sibling
-	if siblingNode.IsLeaf() && siblingNode.Pane != nil {
-		if siblingPaneView := wsView.GetPaneView(siblingNode.Pane.ID); siblingPaneView != nil {
-			siblingPaneView.SetActive(true)
-		}
-	}
-
 	log.Debug().Msg("incremental close completed successfully")
 	return nil
 }
@@ -1225,6 +1222,7 @@ func (c *WorkspaceCoordinator) finalizePaneClose(
 	ctx context.Context,
 	wsView *component.WorkspaceView,
 	ws *entity.Workspace,
+	previousActive entity.PaneID,
 	paneID entity.PaneID,
 	closeCtx incrementalCloseContext,
 ) {
@@ -1284,9 +1282,7 @@ func (c *WorkspaceCoordinator) finalizePaneClose(
 		c.SetupStackedPaneCallbacks(ctx, ws, wsView)
 	}
 
-	if err := wsView.SetActivePaneID(ws.ActivePaneID); err != nil {
-		log.Warn().Err(err).Msg("failed to set active pane in workspace view")
-	}
+	activatePane(ctx, ws, wsView, previousActive, ws.ActivePaneID)
 	wsView.FocusPane(ws.ActivePaneID)
 }
 
@@ -2087,7 +2083,7 @@ func (c *WorkspaceCoordinator) insertPopupSplit(ctx context.Context, input conte
 			return fmt.Errorf("popup pane %s was removed during split", input.PopupPane.ID)
 		}
 		c.attachPopupWebView(ctx, wsView, input)
-		activatePopup(ctx, ws, wsView, previousActive, input.PopupPane.ID)
+		activatePane(ctx, ws, wsView, previousActive, input.PopupPane.ID)
 	}
 
 	c.notifyStateChanged()
@@ -2111,15 +2107,15 @@ func restoreActivePane(ctx context.Context, ws *entity.Workspace, wsView *compon
 	wsView.FocusPane(paneID)
 }
 
-// activatePopup makes the popup the active pane of the view. The use cases have
+// activatePane makes paneID the active pane of the view. The use cases have
 // already activated it in the workspace, where the view reads the pane to leave:
 // put that one back so that the view notices the change.
-func activatePopup(
-	ctx context.Context, ws *entity.Workspace, wsView *component.WorkspaceView, previousActive, popupID entity.PaneID,
+func activatePane(
+	ctx context.Context, ws *entity.Workspace, wsView *component.WorkspaceView, previousActive, paneID entity.PaneID,
 ) {
 	ws.ActivePaneID = previousActive
-	if err := wsView.SetActivePaneID(popupID); err != nil {
-		ws.ActivePaneID = popupID
+	if err := wsView.SetActivePaneID(paneID); err != nil {
+		ws.ActivePaneID = paneID
 		logging.FromContext(ctx).Warn().Err(err).Msg("failed to set active pane in workspace view")
 	}
 }
@@ -2239,7 +2235,7 @@ func (c *WorkspaceCoordinator) insertPopupStacked(ctx context.Context, input con
 		return err
 	}
 	if !input.Background {
-		activatePopup(ctx, ws, wsView, previousActive, input.PopupPane.ID)
+		activatePane(ctx, ws, wsView, previousActive, input.PopupPane.ID)
 	}
 
 	c.notifyStateChanged()
