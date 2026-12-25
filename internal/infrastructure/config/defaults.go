@@ -57,7 +57,7 @@ const (
 	defaultResizeMinPanePercent            = 10.0
 	defaultTabBarPosition                  = "bottom"
 	defaultPopupPlacement                  = "right"
-	defaultMinSplitWidth                   = 1600 // px, 800 per side
+	defaultMinSplitWidth                   = 1800 // px, 900 per side
 	defaultExternalLinkBehavior            = ExternalLinkBehaviorWindowed
 	defaultExternalLinkPlacement           = ExternalLinkPlacementRight
 	defaultFloatingPaneWidthPct            = 0.82

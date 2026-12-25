@@ -120,7 +120,7 @@ func TestSetWorkspaceDefaults_ExposesBrowsingContextsNotPopups(t *testing.T) {
 	assert.Equal(t, "split", mgr.viper.GetString("workspace.browsing_contexts.behavior"))
 	assert.Equal(t, "right", mgr.viper.GetString("workspace.browsing_contexts.placement"))
 	assert.Equal(t, "split", mgr.viper.GetString("workspace.browsing_contexts.blank_target_behavior"))
-	assert.Equal(t, 1600, mgr.viper.GetInt("workspace.browsing_contexts.min_split_width"))
+	assert.Equal(t, 1800, mgr.viper.GetInt("workspace.browsing_contexts.min_split_width"))
 	assert.True(t, mgr.viper.GetBool("workspace.browsing_contexts.open_in_new_pane"))
 	assert.True(t, mgr.viper.GetBool("workspace.browsing_contexts.follow_pane_context"))
 	assert.True(t, mgr.viper.GetBool("workspace.browsing_contexts.enable_smart_detection"))
@@ -436,7 +436,7 @@ func TestReload_MinSplitWidth(t *testing.T) {
 		content string
 		want    int
 	}{
-		"default":  {content: "", want: 1600},
+		"default":  {content: "", want: 1800},
 		"custom":   {content: "[workspace.browsing_contexts]\nmin_split_width = 900\n", want: 900},
 		"disabled": {content: "[workspace.browsing_contexts]\nmin_split_width = 0\n", want: 0},
 	} {
