@@ -7,6 +7,7 @@ import (
 
 	"bnema.dev/dumber/internal/application/port"
 	"bnema.dev/dumber/internal/domain/entity"
+	"bnema.dev/dumber/internal/logging"
 	"bnema.dev/dumber/internal/ui/coordinator/content"
 )
 
@@ -59,6 +60,7 @@ func (a *App) closeAdoptedPopupTab(ctx context.Context, bw *browserWindow, tabID
 	if a == nil || bw == nil || bw.tabs == nil || bw.tabs.Find(tabID) == nil {
 		return
 	}
-	bw.tabs.SetActive(tabID)
-	_ = a.tabCoord.Close(ctx, a.ensureTabTargetForBrowserWindow(bw))
+	if err := a.closeTabInPlace(ctx, bw, tabID); err != nil {
+		logging.FromContext(ctx).Warn().Err(err).Str("tab_id", string(tabID)).Msg("failed to close popup tab")
+	}
 }

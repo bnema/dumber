@@ -643,7 +643,28 @@ func (a *App) closeTabOfPane(ctx context.Context, paneID entity.PaneID) error {
 	if tab == nil {
 		return fmt.Errorf("no tab holds pane %q", paneID)
 	}
-	return a.tabCoord.CloseTab(ctx, a.ensureTabTargetForBrowserWindow(bw), tab.ID)
+	return a.closeTabInPlace(ctx, bw, tab.ID)
+}
+
+// closeTabInPlace closes a tab of bw, which may be a window in the background:
+// the focused window stays the same.
+func (a *App) closeTabInPlace(ctx context.Context, bw *browserWindow, tabID entity.TabID) error {
+	focused := a.lastFocusedBrowserWindow()
+	err := a.tabCoord.CloseTab(ctx, a.ensureTabTargetForBrowserWindow(bw), tabID)
+	// Showing the next tab of bw has activated it.
+	if focused != nil && focused != bw && a.lastFocusedWindowID != focused.id {
+		a.activateBrowserWindow(focused)
+		a.syncFloatingFocus()
+	}
+	return err
+}
+
+// clearPaneState forgets what is remembered about a closed pane.
+func (a *App) clearPaneState(paneID entity.PaneID) {
+	if a.navCoord != nil {
+		a.navCoord.ClearPaneHistory(paneID)
+	}
+	a.clearPageEditableFocusState(paneID)
 }
 
 func (a *App) browserWindowForAnyPane(paneID entity.PaneID) *browserWindow {
@@ -3366,6 +3387,31 @@ func (a *App) initTabCoordinator(ctx context.Context) {
 	}
 }
 
+// initWorkspaceCoordinator creates the workspace coordinator and wires closing
+// panes, which may be in a tab or a window that is not shown.
+func (a *App) initWorkspaceCoordinator(
+	ctx context.Context,
+	getActiveWS func() (*entity.Workspace, *component.WorkspaceView),
+) {
+	runtimeCfg := a.runtimeConfigSnapshot().UI
+	a.wsCoord = coordinator.NewWorkspaceCoordinator(ctx, coordinator.WorkspaceCoordinatorConfig{
+		PanesUC:              a.panesUC,
+		FocusMgr:             a.focusMgr,
+		StackedPaneMgr:       a.stackedPaneMgr,
+		WidgetFactory:        a.widgetFactory,
+		ContentCoord:         a.contentCoord,
+		GetActiveWS:          getActiveWS,
+		GetWSForPane:         a.workspaceForPane,
+		GenerateID:           a.generateID,
+		NewPaneURL:           runtimeCfg.Workspace.NewPaneURL,
+		ResizeStepPercent:    runtimeCfg.Workspace.ResizeMode.StepPercent,
+		ResizeMinPanePercent: runtimeCfg.Workspace.ResizeMode.MinPanePercent,
+	})
+	a.wsCoord.SetOnCloseLastPane(a.closeTabOfPane)
+	a.wsCoord.SetOnStateChanged(a.MarkDirty)
+	a.contentCoord.SetOnClosePane(a.wsCoord.ClosePaneByID)
+}
+
 // initCoordinators initializes all coordinators and wires their callbacks.
 func (a *App) initCoordinators(ctx context.Context) {
 	log := logging.FromContext(ctx)
@@ -3407,24 +3453,10 @@ func (a *App) initCoordinators(ctx context.Context) {
 	})
 
 	// 3. Workspace Coordinator
-	runtimeCfg := a.runtimeConfigSnapshot().UI
-	a.wsCoord = coordinator.NewWorkspaceCoordinator(ctx, coordinator.WorkspaceCoordinatorConfig{
-		PanesUC:              a.panesUC,
-		FocusMgr:             a.focusMgr,
-		StackedPaneMgr:       a.stackedPaneMgr,
-		WidgetFactory:        a.widgetFactory,
-		ContentCoord:         a.contentCoord,
-		GetActiveWS:          getActiveWS,
-		GetWSForPane:         a.workspaceForPane,
-		GenerateID:           a.generateID,
-		NewPaneURL:           runtimeCfg.Workspace.NewPaneURL,
-		ResizeStepPercent:    runtimeCfg.Workspace.ResizeMode.StepPercent,
-		ResizeMinPanePercent: runtimeCfg.Workspace.ResizeMode.MinPanePercent,
-	})
-	a.wsCoord.SetOnCloseLastPane(a.closeTabOfPane)
-	a.wsCoord.SetOnStateChanged(a.MarkDirty)
+	a.initWorkspaceCoordinator(ctx, getActiveWS)
 
 	// Wire popup handling
+	runtimeCfg := a.runtimeConfigSnapshot().UI
 	// Set theme background color on the engine's popup factory to eliminate white flash.
 	if a.engine != nil && a.deps.Theme != nil {
 		r, g, b, alpha := a.deps.Theme.GetBackgroundRGBA()
@@ -3450,12 +3482,6 @@ func (a *App) initCoordinators(ctx context.Context) {
 		}
 		return a.wsCoord.InsertPopup(ctx, input)
 	})
-	a.contentCoord.SetOnClosePane(func(ctx context.Context, paneID entity.PaneID) error {
-		if bw := a.browserWindowForAnyPane(paneID); bw != nil {
-			a.activateBrowserWindow(bw)
-		}
-		return a.wsCoord.ClosePaneByID(ctx, paneID)
-	})
 	a.contentCoord.SetOnOpenNativePopup(a.openPopupNativeWindow)
 	// Wire tabbed popup behavior to create new tabs in the originating window.
 	a.wsCoord.SetOnCreatePopupTab(a.createPopupTab)
@@ -3475,10 +3501,7 @@ func (a *App) initCoordinators(ctx context.Context) {
 	// up, down, fast up, fast down) can be dispatched through the
 	// NavigationCoordinator to the active WebView.
 	a.navCoord.SetPageScrollUseCase(usecase.NewPageScrollUseCase())
-	a.wsCoord.SetOnPaneClosed(func(paneID entity.PaneID) {
-		a.navCoord.ClearPaneHistory(paneID)
-		a.clearPageEditableFocusState(paneID)
-	})
+	a.wsCoord.SetOnPaneClosed(a.clearPaneState)
 
 	// Wire title updates to history persistence
 	a.contentCoord.SetOnTitleUpdated(func(ctx context.Context, paneID entity.PaneID, url, title string) {
@@ -4102,7 +4125,8 @@ func (a *App) createWorkspaceViewWithoutAttach(ctx context.Context, tab *entity.
 		})
 		wsView.SetOnActivePaneChanged(func(paneID entity.PaneID) {
 			a.contentCoord.SyncWebViewViewport(syncCtx, paneID, "workspace-pane-activated")
-			if bw := a.browserWindowForTab(tab.ID); bw != nil {
+			// Vim mode and its frame belong to the shown tab.
+			if bw := a.browserWindowForTab(tab.ID); bw != nil && bw.tabs != nil && bw.tabs.ActiveTabID == tab.ID {
 				a.transferVimModeOwnershipToPane(ctx, bw, paneID)
 				if bw.keyboardHandler != nil {
 					a.retargetModeFrame(bw, bw.keyboardHandler.Mode())
@@ -4173,20 +4197,8 @@ func (a *App) activeWorkspace() *entity.Workspace {
 // updatePaneURIInAllTabs finds a pane by ID across all tabs and updates its URI.
 // This is necessary because panes in inactive tabs also need URI updates for session snapshots.
 func (a *App) updatePaneURIInAllTabs(paneID entity.PaneID, url string) {
-	for _, bw := range a.browserWindows {
-		if bw == nil || bw.tabs == nil {
-			continue
-		}
-		for _, tab := range bw.tabs.Tabs {
-			if tab == nil || tab.Workspace == nil {
-				continue
-			}
-			paneNode := tab.Workspace.FindPane(paneID)
-			if paneNode != nil && paneNode.Pane != nil {
-				paneNode.Pane.URI = url
-				return // Pane IDs are unique, no need to continue
-			}
-		}
+	if _, tab := a.tabForPane(paneID); tab != nil {
+		tab.Workspace.FindPane(paneID).Pane.URI = url
 	}
 }
 
