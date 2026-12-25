@@ -602,8 +602,15 @@ func (a *App) tabCountForBrowserWindow(bw *browserWindow) int {
 }
 
 func (a *App) browserWindowForPane(paneID entity.PaneID) *browserWindow {
+	bw, _ := a.tabForPane(paneID)
+	return bw
+}
+
+// tabForPane returns the tab whose workspace holds paneID, shown or not, and
+// its window.
+func (a *App) tabForPane(paneID entity.PaneID) (*browserWindow, *entity.Tab) {
 	if paneID == "" {
-		return nil
+		return nil, nil
 	}
 	for _, bw := range a.browserWindows {
 		if bw == nil || bw.tabs == nil {
@@ -614,11 +621,29 @@ func (a *App) browserWindowForPane(paneID entity.PaneID) *browserWindow {
 				continue
 			}
 			if tab.Workspace.FindPane(paneID) != nil {
-				return bw
+				return bw, tab
 			}
 		}
 	}
-	return nil
+	return nil, nil
+}
+
+// workspaceForPane returns the workspace holding paneID and its view.
+func (a *App) workspaceForPane(paneID entity.PaneID) (*entity.Workspace, *component.WorkspaceView) {
+	_, tab := a.tabForPane(paneID)
+	if tab == nil {
+		return nil, nil
+	}
+	return tab.Workspace, a.workspaceViews[tab.ID]
+}
+
+// closeTabOfPane closes the tab whose last pane is paneID.
+func (a *App) closeTabOfPane(ctx context.Context, paneID entity.PaneID) error {
+	bw, tab := a.tabForPane(paneID)
+	if tab == nil {
+		return fmt.Errorf("no tab holds pane %q", paneID)
+	}
+	return a.tabCoord.CloseTab(ctx, a.ensureTabTargetForBrowserWindow(bw), tab.ID)
 }
 
 func (a *App) browserWindowForAnyPane(paneID entity.PaneID) *browserWindow {
@@ -3390,15 +3415,13 @@ func (a *App) initCoordinators(ctx context.Context) {
 		WidgetFactory:        a.widgetFactory,
 		ContentCoord:         a.contentCoord,
 		GetActiveWS:          getActiveWS,
+		GetWSForPane:         a.workspaceForPane,
 		GenerateID:           a.generateID,
 		NewPaneURL:           runtimeCfg.Workspace.NewPaneURL,
 		ResizeStepPercent:    runtimeCfg.Workspace.ResizeMode.StepPercent,
 		ResizeMinPanePercent: runtimeCfg.Workspace.ResizeMode.MinPanePercent,
 	})
-	a.wsCoord.SetOnCloseLastPane(func(ctx context.Context) error {
-		bw := a.lastFocusedBrowserWindow()
-		return a.tabCoord.Close(ctx, a.ensureTabTargetForBrowserWindow(bw))
-	})
+	a.wsCoord.SetOnCloseLastPane(a.closeTabOfPane)
 	a.wsCoord.SetOnStateChanged(a.MarkDirty)
 
 	// Wire popup handling

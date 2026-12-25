@@ -112,6 +112,38 @@ func TestWorkspaceCoordinator_FailedSplitPopupKeepsOtherPaneActive(t *testing.T)
 	assert.False(t, wsView.GetPaneView("pane-1").IsActive())
 }
 
+func TestWorkspaceCoordinator_ClosePopupInHiddenTab(t *testing.T) {
+	ctx := context.Background()
+	coord, ws := stackURLTestCoordinator(t, "")
+	_, wsView := coord.getActiveWS()
+	require.NoError(t, coord.InsertPopup(ctx, foregroundPopupInput("popup")))
+
+	// Another tab is shown when the popup closes itself.
+	shown := entity.NewWorkspace("ws-shown", entity.NewPane("shown"))
+	shownView := component.NewWorkspaceView(ctx, layout.NewGtkWidgetFactory())
+	require.NoError(t, shownView.SetWorkspace(ctx, shown))
+	coord.getActiveWS = func() (*entity.Workspace, *component.WorkspaceView) { return shown, shownView }
+	coord.getWSForPane = func(id entity.PaneID) (*entity.Workspace, *component.WorkspaceView) {
+		if ws.FindPane(id) != nil {
+			return ws, wsView
+		}
+		return nil, nil
+	}
+	var emptied []entity.PaneID
+	coord.SetOnCloseLastPane(func(_ context.Context, id entity.PaneID) error { emptied = append(emptied, id); return nil })
+
+	require.NoError(t, coord.ClosePaneByID(ctx, "popup"))
+
+	assert.Equal(t, 1, ws.PaneCount())
+	assert.Equal(t, entity.PaneID("pane-1"), ws.ActivePaneID)
+	assert.Nil(t, wsView.GetPaneView("popup"))
+	assert.Equal(t, entity.PaneID("shown"), shown.ActivePaneID)
+	assert.Empty(t, emptied)
+
+	require.NoError(t, coord.ClosePaneByID(ctx, "pane-1"))
+	assert.Equal(t, []entity.PaneID{"pane-1"}, emptied, "the tab to close is the one of the pane")
+}
+
 func TestWorkspaceCoordinator_ClosePopupReturnsToOpener(t *testing.T) {
 	ctx := context.Background()
 	coord, ws := stackURLTestCoordinator(t, "")

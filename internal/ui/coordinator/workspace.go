@@ -39,8 +39,9 @@ type WorkspaceCoordinator struct {
 
 	// Callbacks to avoid circular dependencies
 	getActiveWS      func() (*entity.Workspace, *component.WorkspaceView)
+	getWSForPane     func(entity.PaneID) (*entity.Workspace, *component.WorkspaceView)
 	generateID       func() string
-	onCloseLastPane  func(ctx context.Context) error
+	onCloseLastPane  func(ctx context.Context, paneID entity.PaneID) error
 	onCreatePopupTab func(ctx context.Context, input content.InsertPopupInput) error // For tabbed popup behavior
 	onStateChanged   func()                                                          // For session snapshots
 	onPaneClosed     func(paneID entity.PaneID)                                      // For pane-specific cleanup hooks
@@ -48,12 +49,15 @@ type WorkspaceCoordinator struct {
 
 // WorkspaceCoordinatorConfig holds configuration for WorkspaceCoordinator.
 type WorkspaceCoordinatorConfig struct {
-	PanesUC              *usecase.ManagePanesUseCase
-	FocusMgr             *focus.Manager
-	StackedPaneMgr       *component.StackedPaneManager
-	WidgetFactory        layout.WidgetFactory
-	ContentCoord         *content.Coordinator
-	GetActiveWS          func() (*entity.Workspace, *component.WorkspaceView)
+	PanesUC        *usecase.ManagePanesUseCase
+	FocusMgr       *focus.Manager
+	StackedPaneMgr *component.StackedPaneManager
+	WidgetFactory  layout.WidgetFactory
+	ContentCoord   *content.Coordinator
+	GetActiveWS    func() (*entity.Workspace, *component.WorkspaceView)
+	// GetWSForPane finds the workspace of a pane, whichever tab it is in.
+	// Only the active workspace is searched when it is nil.
+	GetWSForPane         func(entity.PaneID) (*entity.Workspace, *component.WorkspaceView)
 	GenerateID           func() string
 	NewPaneURL           string
 	ResizeStepPercent    float64
@@ -116,6 +120,7 @@ func NewWorkspaceCoordinator(ctx context.Context, cfg WorkspaceCoordinatorConfig
 		widgetFactory:        cfg.WidgetFactory,
 		contentCoord:         cfg.ContentCoord,
 		getActiveWS:          cfg.GetActiveWS,
+		getWSForPane:         cfg.GetWSForPane,
 		generateID:           cfg.GenerateID,
 		newPaneURL:           cfg.NewPaneURL,
 		resizeStepPercent:    clampResizeStep(cfg.ResizeStepPercent),
@@ -123,8 +128,9 @@ func NewWorkspaceCoordinator(ctx context.Context, cfg WorkspaceCoordinatorConfig
 	}
 }
 
-// SetOnCloseLastPane sets the callback for when the last pane is closed.
-func (c *WorkspaceCoordinator) SetOnCloseLastPane(fn func(ctx context.Context) error) {
+// SetOnCloseLastPane sets the callback for when the last pane of a tab, given
+// by its ID, is closed.
+func (c *WorkspaceCoordinator) SetOnCloseLastPane(fn func(ctx context.Context, paneID entity.PaneID) error) {
 	c.onCloseLastPane = fn
 }
 
@@ -971,7 +977,7 @@ func (c *WorkspaceCoordinator) ClosePane(ctx context.Context) error {
 	// Don't close the last pane - close the tab instead
 	if ws.PaneCount() <= 1 {
 		if c.onCloseLastPane != nil {
-			return c.onCloseLastPane(ctx)
+			return c.onCloseLastPane(ctx, closingPaneID)
 		}
 		return nil
 	}
@@ -1004,7 +1010,18 @@ func (c *WorkspaceCoordinator) ClosePane(ctx context.Context) error {
 	return nil
 }
 
-// ClosePaneByID closes a specific pane by ID.
+// workspaceForPane returns the workspace holding paneID and its view. The pane
+// may be in a tab that is not shown.
+func (c *WorkspaceCoordinator) workspaceForPane(paneID entity.PaneID) (*entity.Workspace, *component.WorkspaceView) {
+	if c.getWSForPane != nil {
+		if ws, wsView := c.getWSForPane(paneID); ws != nil {
+			return ws, wsView
+		}
+	}
+	return c.getActiveWS()
+}
+
+// ClosePaneByID closes a specific pane by ID, whichever tab it is in.
 // This is used for closing popup panes when window.close() is called.
 func (c *WorkspaceCoordinator) ClosePaneByID(ctx context.Context, paneID entity.PaneID) error {
 	log := logging.FromContext(ctx)
@@ -1014,7 +1031,7 @@ func (c *WorkspaceCoordinator) ClosePaneByID(ctx context.Context, paneID entity.
 		return nil
 	}
 
-	ws, wsView := c.getActiveWS()
+	ws, wsView := c.workspaceForPane(paneID)
 	if ws == nil {
 		log.Warn().Msg("no active workspace")
 		return nil
@@ -1032,7 +1049,7 @@ func (c *WorkspaceCoordinator) ClosePaneByID(ctx context.Context, paneID entity.
 	// Don't close the last pane - close the tab instead
 	if ws.PaneCount() <= 1 {
 		if c.onCloseLastPane != nil {
-			return c.onCloseLastPane(ctx)
+			return c.onCloseLastPane(ctx, paneID)
 		}
 		return nil
 	}

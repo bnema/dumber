@@ -225,6 +225,36 @@ func (c *TabCoordinator) create(ctx context.Context, target TabTarget, initialUR
 	return output.Tab, nil
 }
 
+// CloseTab closes a tab of the given target. The shown tab stays the same
+// unless it is the one being closed.
+func (c *TabCoordinator) CloseTab(ctx context.Context, target TabTarget, tabID entity.TabID) error {
+	if target.Tabs == nil {
+		return fmt.Errorf("target.Tabs is nil")
+	}
+	if tabID == target.Tabs.ActiveTabID {
+		return c.Close(ctx, target)
+	}
+	closedTab := target.Tabs.Find(tabID)
+	if closedTab == nil {
+		return fmt.Errorf("tab not found: %s", tabID)
+	}
+	if _, err := c.tabsUC.Close(ctx, target.Tabs, tabID); err != nil {
+		return fmt.Errorf("close background tab: %w", err)
+	}
+
+	if c.onTabClosed != nil {
+		c.onTabClosed(ctx, target, closedTab)
+	}
+	if target.MainWindow != nil && target.MainWindow.TabBar() != nil {
+		target.MainWindow.TabBar().RemoveTab(tabID)
+	}
+	c.UpdateBarVisibility(ctx, target)
+	c.notifyStateChanged()
+
+	logging.FromContext(ctx).Debug().Str("tab_id", string(tabID)).Msg("background tab closed")
+	return nil
+}
+
 // Close closes the active tab in the given target.
 // When the target's TabList becomes empty, fires onCurrentWindowEmpty.
 // The caller (App) is responsible for deciding whether all windows are empty

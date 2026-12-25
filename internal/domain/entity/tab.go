@@ -87,6 +87,9 @@ func (tl *TabList) Remove(id TabID) bool {
 			for j := i; j < len(tl.Tabs); j++ {
 				tl.Tabs[j].Position = j
 			}
+			if tl.PreviousActiveTabID == id {
+				tl.PreviousActiveTabID = ""
+			}
 			// Update active tab if needed
 			if tl.ActiveTabID == id {
 				if len(tl.Tabs) > 0 {
