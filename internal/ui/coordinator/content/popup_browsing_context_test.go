@@ -444,6 +444,7 @@ func TestLinkOpenCallbacksPlacement(t *testing.T) {
 				c.SetPopupConfig(factory, &entity.BrowsingContextConfig{
 					OpenInNewPane:       true,
 					BlankTargetBehavior: tt.configured,
+					MinSplitWidth:       900,
 				}, nil)
 				var inputs []InsertPopupInput
 				c.SetOnInsertPopup(func(_ context.Context, input InsertPopupInput) error {
@@ -462,6 +463,7 @@ func TestLinkOpenCallbacksPlacement(t *testing.T) {
 				assert.Same(t, newWV, inputs[0].WebView)
 				assert.Equal(t, want, inputs[0].Behavior)
 				assert.Equal(t, middleClick, inputs[0].Background)
+				assert.Equal(t, 900, inputs[0].MinSplitWidth)
 				decision, ok := newWV.BrowsingContextHostDecision()
 				require.True(t, ok)
 				assert.Equal(t, dto.HostDecisionCreatePane, decision.Kind)

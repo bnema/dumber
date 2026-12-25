@@ -66,9 +66,9 @@ func TestGetBehavior_NilConfigReturnsSplit(t *testing.T) {
 func TestGetBehavior_TabPopup_DefaultConfig(t *testing.T) {
 	t.Parallel()
 
-	// BlankTargetBehavior is empty → falls through to default "stacked"
+	// BlankTargetBehavior is empty → falls through to default "split"
 	cfg := &entity.BrowsingContextConfig{}
-	assert.Equal(t, entity.PopupBehaviorStacked, GetBehavior(PopupTypeTab, cfg))
+	assert.Equal(t, entity.PopupBehaviorSplit, GetBehavior(PopupTypeTab, cfg))
 }
 
 func TestGetBehavior_TabPopup_SplitConfig(t *testing.T) {

@@ -13,9 +13,9 @@ import (
 	"bnema.dev/dumber/internal/ui/layout"
 )
 
-func backgroundPopupInput(parent, id entity.PaneID) contentcoord.InsertPopupInput {
+func backgroundPopupInput(id entity.PaneID) contentcoord.InsertPopupInput {
 	return contentcoord.InsertPopupInput{
-		ParentPaneID: parent,
+		ParentPaneID: "pane-1",
 		PopupPane:    entity.NewPane(id),
 		Behavior:     entity.PopupBehaviorStacked,
 		TargetURI:    "https://example.com/" + string(id),
@@ -28,8 +28,8 @@ func TestWorkspaceCoordinator_InsertPopupInBackgroundKeepsSourceActive(t *testin
 	coord, ws := stackURLTestCoordinator(t, "")
 	_, wsView := coord.getActiveWS()
 
-	require.NoError(t, coord.InsertPopup(ctx, backgroundPopupInput("pane-1", "first")))
-	require.NoError(t, coord.InsertPopup(ctx, backgroundPopupInput("pane-1", "second")))
+	require.NoError(t, coord.InsertPopup(ctx, backgroundPopupInput("first")))
+	require.NoError(t, coord.InsertPopup(ctx, backgroundPopupInput("second")))
 
 	assert.Equal(t, entity.PaneID("pane-1"), ws.ActivePaneID)
 	stack := ws.Root
@@ -59,7 +59,7 @@ func TestWorkspaceCoordinator_InsertPopupInBackgroundRollsBackOnUIFailure(t *tes
 	emptyView := component.NewWorkspaceView(context.Background(), layout.NewGtkWidgetFactory())
 	coord.getActiveWS = func() (*entity.Workspace, *component.WorkspaceView) { return ws, emptyView }
 
-	err := coord.InsertPopup(context.Background(), backgroundPopupInput("pane-1", "new"))
+	err := coord.InsertPopup(context.Background(), backgroundPopupInput("new"))
 
 	require.ErrorIs(t, err, component.ErrStackNotFound)
 	assert.Equal(t, entity.PaneID("pane-1"), ws.ActivePaneID)

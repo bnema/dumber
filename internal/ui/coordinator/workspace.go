@@ -1989,7 +1989,8 @@ func (c *WorkspaceCoordinator) InsertPopup(ctx context.Context, input content.In
 	}
 }
 
-// insertPopupSplit inserts a popup as a split pane adjacent to the parent.
+// insertPopupSplit inserts a popup as a split pane adjacent to the parent, or as
+// a stacked pane when the parent area is too narrow to be split.
 func (c *WorkspaceCoordinator) insertPopupSplit(ctx context.Context, input content.InsertPopupInput) error {
 	log := logging.FromContext(ctx)
 
@@ -2005,6 +2006,14 @@ func (c *WorkspaceCoordinator) insertPopupSplit(ctx context.Context, input conte
 	}
 
 	direction := resolvePopupSplitDirection(input.Placement)
+
+	if width := splitAreaWidth(wsView, input.ParentPaneID); !usecase.SplitFits(direction, width, input.MinSplitWidth) {
+		log.Debug().
+			Int("width", width).
+			Int("min_width", input.MinSplitWidth).
+			Msg("area too narrow to split, stacking popup")
+		return c.insertPopupStacked(ctx, input)
+	}
 
 	// Check if parent is in a stack - if so, split around the stack
 	isStackSplit := (direction == usecase.SplitLeft || direction == usecase.SplitRight) &&
@@ -2048,6 +2057,25 @@ func (c *WorkspaceCoordinator) insertPopupSplit(ctx context.Context, input conte
 		Msg("popup inserted as split pane")
 
 	return nil
+}
+
+// splitAreaWidth returns the width of the area a split next to paneID would
+// divide: its whole stack when stacked, else the pane. It is 0 when unknown.
+func splitAreaWidth(wsView *component.WorkspaceView, paneID entity.PaneID) int {
+	if wsView == nil {
+		return 0
+	}
+	if tr := wsView.TreeRenderer(); tr != nil {
+		if stackedView := tr.GetStackedViewForPane(string(paneID)); stackedView != nil {
+			width, _ := widgetAllocation(stackedView.Widget())
+			return width
+		}
+	}
+	if paneView := wsView.GetPaneView(paneID); paneView != nil {
+		width, _ := paneView.GetContentDimensions()
+		return width
+	}
+	return 0
 }
 
 func resolvePopupSplitDirection(placement string) usecase.SplitDirection {

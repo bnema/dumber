@@ -97,6 +97,10 @@ type InsertPopupInput struct {
 	// Placement specifies direction for split behavior (right/left/top/bottom).
 	Placement string
 
+	// MinSplitWidth is the width in pixels the split area needs for a left/right
+	// split. Narrower areas get a stacked pane instead. 0 disables the check.
+	MinSplitWidth int
+
 	// PopupType indicates if this is a tab-like or JS popup.
 	PopupType PopupType
 
@@ -172,7 +176,7 @@ func GetBehavior(popupType PopupType, cfg *entity.BrowsingContextConfig) entity.
 		case "tabbed":
 			return entity.PopupBehaviorTabbed
 		default:
-			return entity.PopupBehaviorStacked // Default for _blank
+			return entity.PopupBehaviorSplit // Default for _blank
 		}
 	case PopupTypePopup:
 		// JS popups use the main behavior setting

@@ -226,6 +226,13 @@ func popupTabInsertionConfig(cfg *entity.BrowsingContextConfig) (entity.PopupBeh
 	return behavior, placement
 }
 
+func minSplitWidth(cfg *entity.BrowsingContextConfig) int {
+	if cfg == nil {
+		return 0
+	}
+	return cfg.MinSplitWidth
+}
+
 func (*popupManager) setBrowsingContextDecision(wv port.WebView, decision dto.HostDecision) {
 	if carrier, ok := wv.(port.BrowsingContextHostDecisionCapable); ok {
 		carrier.SetBrowsingContextHostDecision(decision)
@@ -692,13 +699,14 @@ func (pm *popupManager) finishPopupCreate(
 
 	if pm.onInsertPopup != nil {
 		popupInput := InsertPopupInput{
-			ParentPaneID: create.ParentPaneID,
-			PopupPane:    create.PopupPane,
-			WebView:      create.PopupWebView,
-			Behavior:     create.Behavior,
-			Placement:    create.Placement,
-			PopupType:    create.PopupType,
-			TargetURI:    create.Request.TargetURI,
+			ParentPaneID:  create.ParentPaneID,
+			PopupPane:     create.PopupPane,
+			WebView:       create.PopupWebView,
+			Behavior:      create.Behavior,
+			Placement:     create.Placement,
+			MinSplitWidth: minSplitWidth(cfg),
+			PopupType:     create.PopupType,
+			TargetURI:     create.Request.TargetURI,
 		}
 		if err := pm.onInsertPopup(ctx, popupInput); err != nil {
 			log.Error().Err(err).Msg("failed to insert popup into workspace")
@@ -988,21 +996,23 @@ func (pm *popupManager) openLinkPane(
 		hooks.setupWebViewCallbacks(ctx, paneID, newWV)
 	}
 
-	behavior, placement := popupTabInsertionConfig(pm.currentPopupConfig())
+	cfg := pm.currentPopupConfig()
+	behavior, placement := popupTabInsertionConfig(cfg)
 	if background {
 		behavior = entity.PopupBehaviorStacked
 	}
 
 	if pm.onInsertPopup != nil {
 		popupInput := InsertPopupInput{
-			ParentPaneID: parentPaneID,
-			PopupPane:    newPane,
-			WebView:      newWV,
-			Behavior:     behavior,
-			Placement:    placement,
-			PopupType:    PopupTypeTab,
-			TargetURI:    uri,
-			Background:   background,
+			ParentPaneID:  parentPaneID,
+			PopupPane:     newPane,
+			WebView:       newWV,
+			Behavior:      behavior,
+			Placement:     placement,
+			MinSplitWidth: minSplitWidth(cfg),
+			PopupType:     PopupTypeTab,
+			TargetURI:     uri,
+			Background:    background,
 		}
 		if err := pm.onInsertPopup(ctx, popupInput); err != nil {
 			log.Error().Err(err).Msg("failed to insert middle-click pane into workspace")
