@@ -987,6 +987,7 @@ func (pm *popupManager) openLinkPane(
 
 	newPane := entity.NewPane(paneID)
 	newPane.WindowType = entity.WindowPopup
+	newPane.ParentPaneID = &parentPaneID
 	newPane.URI = uri
 
 	if hooks.setWebView != nil {

@@ -470,6 +470,8 @@ func TestLinkOpenCallbacksPlacement(t *testing.T) {
 
 				require.Len(t, inputs, 1)
 				assert.Equal(t, parentPaneID, inputs[0].ParentPaneID)
+				require.NotNil(t, inputs[0].PopupPane.ParentPaneID, "closing the link must lead back to its source")
+				assert.Equal(t, parentPaneID, *inputs[0].PopupPane.ParentPaneID)
 				assert.Same(t, newWV, inputs[0].WebView)
 				assert.Equal(t, want, inputs[0].Behavior)
 				assert.Equal(t, middleClick, inputs[0].Background)
