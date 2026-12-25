@@ -80,15 +80,15 @@ func (tl *TabList) Remove(id TabID) bool {
 	tl.mu.Lock()
 	defer tl.mu.Unlock()
 
+	if tl.PreviousActiveTabID == id {
+		tl.PreviousActiveTabID = ""
+	}
 	for i, tab := range tl.Tabs {
 		if tab.ID == id {
 			tl.Tabs = append(tl.Tabs[:i], tl.Tabs[i+1:]...)
 			// Reindex positions
 			for j := i; j < len(tl.Tabs); j++ {
 				tl.Tabs[j].Position = j
-			}
-			if tl.PreviousActiveTabID == id {
-				tl.PreviousActiveTabID = ""
 			}
 			// Update active tab if needed
 			if tl.ActiveTabID == id {

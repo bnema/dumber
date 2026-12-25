@@ -17,9 +17,9 @@ import (
 	"bnema.dev/dumber/internal/ui/layout"
 )
 
-func foregroundPopupInput(id entity.PaneID) contentcoord.InsertPopupInput {
+func foregroundPopupInput() contentcoord.InsertPopupInput {
 	opener := entity.PaneID("pane-1")
-	pane := entity.NewPane(id)
+	pane := entity.NewPane("popup")
 	pane.ParentPaneID = &opener
 	return contentcoord.InsertPopupInput{
 		ParentPaneID: opener,
@@ -61,7 +61,7 @@ func TestWorkspaceCoordinator_PopupAfterClosingPaneAboveActive(t *testing.T) {
 	require.NoError(t, coord.ClosePaneByID(ctx, "pane-1"))
 	assertStackInSync(t, ws, wsView, "second", "second", "first")
 
-	popup := foregroundPopupInput("popup")
+	popup := foregroundPopupInput()
 	popup.ParentPaneID = "second"
 	require.NoError(t, coord.InsertPopup(ctx, popup))
 	assertStackInSync(t, ws, wsView, "popup", "second", "popup", "first")
@@ -116,7 +116,7 @@ func TestWorkspaceCoordinator_ClosePopupInHiddenTab(t *testing.T) {
 	ctx := context.Background()
 	coord, ws := stackURLTestCoordinator(t, "")
 	_, wsView := coord.getActiveWS()
-	require.NoError(t, coord.InsertPopup(ctx, foregroundPopupInput("popup")))
+	require.NoError(t, coord.InsertPopup(ctx, foregroundPopupInput()))
 
 	// Another tab is shown when the popup closes itself.
 	shown := entity.NewWorkspace("ws-shown", entity.NewPane("shown"))
@@ -152,7 +152,7 @@ func TestWorkspaceCoordinator_ClosePopupReturnsToOpener(t *testing.T) {
 	var activated []entity.PaneID
 	wsView.SetOnActivePaneChanged(func(id entity.PaneID) { activated = append(activated, id) })
 
-	require.NoError(t, coord.InsertPopup(ctx, foregroundPopupInput("popup")))
+	require.NoError(t, coord.InsertPopup(ctx, foregroundPopupInput()))
 	assertStackInSync(t, ws, wsView, "popup", "pane-1", "popup", "background")
 	assert.Equal(t, []entity.PaneID{"popup"}, activated)
 
@@ -167,7 +167,7 @@ func TestWorkspaceCoordinator_ForegroundPopupRollbackRestoresStack(t *testing.T)
 	emptyView := component.NewWorkspaceView(ctx, layout.NewGtkWidgetFactory())
 	coord.getActiveWS = func() (*entity.Workspace, *component.WorkspaceView) { return ws, emptyView }
 
-	require.ErrorIs(t, coord.InsertPopup(ctx, foregroundPopupInput("popup")), component.ErrStackNotFound)
+	require.ErrorIs(t, coord.InsertPopup(ctx, foregroundPopupInput()), component.ErrStackNotFound)
 
 	assert.Equal(t, entity.PaneID("pane-1"), ws.ActivePaneID)
 	assert.Equal(t, 0, ws.Root.ActiveStackIndex)
