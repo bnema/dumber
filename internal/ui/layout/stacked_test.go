@@ -816,3 +816,53 @@ func TestInsertPaneAfter_InvalidIndexClamped(t *testing.T) {
 	assert.Equal(t, 1, index)
 	assert.Equal(t, 2, sv.Count())
 }
+
+func TestInsertPaneAfterInBackground_KeepsActivePaneVisible(t *testing.T) {
+	tests := []struct {
+		name       string
+		active     int
+		after      int
+		wantActive int
+	}{
+		{"below the active pane", 0, 0, 0},
+		{"before the active pane", 1, 0, 2},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := context.Background()
+			mockFactory, mockBox := setupMockFactory(t)
+			sv := layout.NewStackedView(mockFactory)
+
+			visible := map[string]bool{}
+			track := func(name string, c *mocks.MockWidget) {
+				c.EXPECT().SetVisible(mock.Anything).Run(func(v bool) { visible[name] = v }).Maybe()
+			}
+			anyTitleBar := func(bar *mocks.MockBoxWidget) {
+				bar.EXPECT().SetVisible(mock.Anything).Maybe()
+				bar.EXPECT().AddCssClass("active").Maybe()
+				bar.EXPECT().RemoveCssClass("active").Maybe()
+			}
+			var containers []*mocks.MockWidget
+			for _, name := range []string{"a", "b"} {
+				bar, _, _, container := setupPaneMocks(t, mockFactory, mockBox)
+				anyTitleBar(bar)
+				track(name, container)
+				containers = append(containers, container)
+				sv.AddPane(ctx, name, name, "", container)
+			}
+			require.NoError(t, sv.SetActive(ctx, tt.active))
+
+			bar, container := setupInsertPaneMocks(t, mockFactory, mockBox, containers[tt.after])
+			anyTitleBar(bar)
+			track("new", container)
+
+			index := sv.InsertPaneAfterInBackground(ctx, tt.after, "new", "New", "", container)
+
+			assert.Equal(t, tt.after+1, index)
+			assert.Equal(t, tt.wantActive, sv.ActiveIndex())
+			assert.False(t, visible["new"])
+			assert.Equal(t, tt.active == 0, visible["a"])
+			assert.Equal(t, tt.active == 1, visible["b"])
+		})
+	}
+}

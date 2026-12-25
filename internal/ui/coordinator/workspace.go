@@ -2110,8 +2110,8 @@ func (c *WorkspaceCoordinator) attachPopupWebView(
 	}
 }
 
-// insertPopupStacked inserts a popup as a stacked pane on top of the parent.
-// Uses CreateStack and AddToStack use cases for proper domain model management.
+// insertPopupStacked inserts a popup as a stacked pane on top of the parent, or
+// below it without activating it when input.Background is set.
 func (c *WorkspaceCoordinator) insertPopupStacked(ctx context.Context, input content.InsertPopupInput) error {
 	log := logging.FromContext(ctx)
 
@@ -2125,14 +2125,9 @@ func (c *WorkspaceCoordinator) insertPopupStacked(ctx context.Context, input con
 		return fmt.Errorf("parent pane not found: %s", input.ParentPaneID)
 	}
 
-	// Resolve or create stack node (track conversion for potential rollback)
-	stackNode, conversionInfo := c.resolveOrCreateStackNode(ctx, parentNode, input.ParentPaneID)
-
-	// Add popup pane to stack using use case
-	if _, err := c.panesUC.AddToStack(ctx, ws, stackNode, input.PopupPane, ""); err != nil {
-		// Rollback stack conversion if we created a new stack
-		conversionInfo.revert()
-		return fmt.Errorf("failed to add popup to stack: %w", err)
+	stackNode, revert, err := c.addPopupToStack(ctx, ws, parentNode, input)
+	if err != nil {
+		return err
 	}
 
 	if wsView == nil {
@@ -2144,13 +2139,7 @@ func (c *WorkspaceCoordinator) insertPopupStacked(ctx context.Context, input con
 		// UI update failed - rollback domain changes to maintain consistency
 		log.Warn().Err(err).Msg("rolling back domain changes due to UI failure")
 
-		// Remove popup pane from stack
-		if removeErr := c.panesUC.RemoveFromStack(ctx, stackNode, input.PopupPane.ID); removeErr != nil {
-			log.Error().Err(removeErr).Msg("failed to rollback popup pane addition")
-		}
-
-		// Revert stack conversion if we created a new stack
-		conversionInfo.revert()
+		revert()
 		c.notifyStateChanged()
 
 		return err
@@ -2164,6 +2153,64 @@ func (c *WorkspaceCoordinator) insertPopupStacked(ctx context.Context, input con
 		Msg("popup inserted as stacked pane")
 
 	return nil
+}
+
+// addPopupToStack puts the popup pane in the parent's stack in the domain tree.
+// It returns that stack and a function undoing the insertion.
+func (c *WorkspaceCoordinator) addPopupToStack(
+	ctx context.Context,
+	ws *entity.Workspace,
+	parentNode *entity.PaneNode,
+	input content.InsertPopupInput,
+) (*entity.PaneNode, func(), error) {
+	log := logging.FromContext(ctx)
+
+	if input.Background {
+		// A CEF page only starts loading once shown: name it by its address until then.
+		if input.PopupPane.Title == "" {
+			input.PopupPane.Title = input.TargetURI
+		}
+		out, err := c.panesUC.AddToStackInBackground(
+			ctx, ws, parentNode, input.PopupPane, c.stackSourceTitle(parentNode.Pane))
+		if err != nil {
+			return nil, nil, fmt.Errorf("failed to add popup to stack: %w", err)
+		}
+		return out.StackNode, out.Revert, nil
+	}
+
+	// Resolve or create stack node (track conversion for potential rollback)
+	stackNode, conversionInfo := c.resolveOrCreateStackNode(ctx, parentNode)
+
+	previousActive := ws.ActivePaneID
+
+	// Add popup pane to stack using use case
+	if _, err := c.panesUC.AddToStack(ctx, ws, stackNode, input.PopupPane, ""); err != nil {
+		// Rollback stack conversion if we created a new stack
+		conversionInfo.revert()
+		return nil, nil, fmt.Errorf("failed to add popup to stack: %w", err)
+	}
+
+	return stackNode, func() {
+		// Remove popup pane from stack
+		if err := c.panesUC.RemoveFromStack(ctx, stackNode, input.PopupPane.ID); err != nil {
+			log.Error().Err(err).Msg("failed to rollback popup pane addition")
+		}
+		// AddToStack activated the popup pane
+		ws.ActivePaneID = previousActive
+		// Revert stack conversion if we created a new stack
+		conversionInfo.revert()
+	}, nil
+}
+
+// stackSourceTitle returns the title of a pane's title bar once it is stacked.
+func (c *WorkspaceCoordinator) stackSourceTitle(pane *entity.Pane) string {
+	if title := c.contentCoord.GetTitle(pane.ID); title != "" {
+		return title
+	}
+	if pane.Title != "" {
+		return pane.Title
+	}
+	return defaultPaneTitle
 }
 
 // stackConversionInfo holds state needed to revert a leaf-to-stack conversion.
@@ -2193,7 +2240,6 @@ func (info *stackConversionInfo) revert() {
 func (c *WorkspaceCoordinator) resolveOrCreateStackNode(
 	ctx context.Context,
 	parentNode *entity.PaneNode,
-	parentPaneID entity.PaneID,
 ) (*entity.PaneNode, stackConversionInfo) {
 	log := logging.FromContext(ctx)
 
@@ -2217,14 +2263,7 @@ func (c *WorkspaceCoordinator) resolveOrCreateStackNode(
 	// We can't use CreateStack use case since it creates a new pane,
 	// but we already have the popup pane to insert.
 	originalPane := parentNode.Pane
-	originalTitle := c.contentCoord.GetTitle(parentPaneID)
-	if originalTitle == "" {
-		originalTitle = originalPane.Title
-	}
-	if originalTitle == "" {
-		originalTitle = defaultPaneTitle
-	}
-	originalPane.Title = originalTitle
+	originalPane.Title = c.stackSourceTitle(originalPane)
 
 	// Create child node for the original pane
 	originalPaneChild := &entity.PaneNode{
@@ -2265,7 +2304,11 @@ func (c *WorkspaceCoordinator) attachPopupPaneView(
 	setupPaneViewHover(ctx, newPaneView, wsView)
 	wsView.RegisterPaneView(input.PopupPane.ID, newPaneView)
 
-	if err := c.stackedPaneMgr.AddPaneToStack(ctx, wsView, input.ParentPaneID, newPaneView, input.PopupPane.Title); err != nil {
+	addPane := c.stackedPaneMgr.AddPaneToStack
+	if input.Background {
+		addPane = c.stackedPaneMgr.AddPaneToStackInBackground
+	}
+	if err := addPane(ctx, wsView, input.ParentPaneID, newPaneView, input.PopupPane.Title); err != nil {
 		wsView.UnregisterPaneView(input.PopupPane.ID)
 		log.Error().Err(err).Msg("failed to add popup pane to stack")
 		return err
@@ -2280,8 +2323,10 @@ func (c *WorkspaceCoordinator) attachPopupPaneView(
 		}
 	}
 
-	if err := wsView.SetActivePaneID(input.PopupPane.ID); err != nil {
-		log.Warn().Err(err).Msg("failed to set active pane in workspace view")
+	if !input.Background {
+		if err := wsView.SetActivePaneID(input.PopupPane.ID); err != nil {
+			log.Warn().Err(err).Msg("failed to set active pane in workspace view")
+		}
 	}
 
 	tr := wsView.TreeRenderer()
@@ -2295,9 +2340,25 @@ func (c *WorkspaceCoordinator) attachPopupPaneView(
 			stackedView.SetOnClosePane(func(paneID string) {
 				c.onStackedPaneClose(ctx, entity.PaneID(paneID))
 			})
+			if input.Background {
+				c.applyCachedStackFavicon(stackedView, input.PopupPane.ID, input.TargetURI)
+			}
 		}
 	}
 	return nil
+}
+
+// applyCachedStackFavicon gives a title bar the favicon already known for uri,
+// without waiting for the page to load.
+func (c *WorkspaceCoordinator) applyCachedStackFavicon(sv *layout.StackedView, paneID entity.PaneID, uri string) {
+	fa := c.contentCoord.FaviconAdapter()
+	if fa == nil {
+		return
+	}
+	if texture := fa.GetTextureByURL(uri); texture != nil {
+		// The pane was just inserted, so only an index race could fail here.
+		_ = sv.UpdateFaviconTexture(sv.FindPaneIndex(string(paneID)), texture)
+	}
 }
 
 // insertPopupTabbed creates a new tab for the popup.

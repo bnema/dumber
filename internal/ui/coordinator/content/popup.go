@@ -102,6 +102,10 @@ type InsertPopupInput struct {
 
 	// TargetURI is the URL to load in the popup.
 	TargetURI string
+
+	// Background inserts the pane without activating or focusing it.
+	// Only stacked behavior supports it.
+	Background bool
 }
 
 // NativePopupInput contains the data needed to host a native-required popup in
@@ -265,7 +269,13 @@ func (c *Coordinator) handlePopupCreate(
 }
 
 // handleLinkMiddleClick handles middle-click / Ctrl+click on links.
-// Opens the link in a new pane using blank_target_behavior config.
+// Opens the link in a background pane stacked below the source pane.
 func (c *Coordinator) handleLinkMiddleClick(ctx context.Context, parentPaneID entity.PaneID, uri string) bool {
-	return c.ensurePopupManager().handleLinkMiddleClick(ctx, c.popupHooks(), parentPaneID, uri)
+	return c.ensurePopupManager().handleLinkOpen(ctx, c.popupHooks(), parentPaneID, uri, true)
+}
+
+// handleLinkOpenNewPane handles explicit "open link in new pane" requests.
+// Opens the link in an active new pane using blank_target_behavior config.
+func (c *Coordinator) handleLinkOpenNewPane(ctx context.Context, parentPaneID entity.PaneID, uri string) bool {
+	return c.ensurePopupManager().handleLinkOpen(ctx, c.popupHooks(), parentPaneID, uri, false)
 }

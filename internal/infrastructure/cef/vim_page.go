@@ -455,11 +455,11 @@ func (wv *WebView) handleVimPageResult(payload vimPageBridgePayload) {
 			logging.FromContext(wv.ctx).Debug().Msg("cef: vim hint open rejected — unsupported url")
 			return
 		}
-		if cb == nil || cb.OnLinkMiddleClick == nil {
+		if cb == nil || cb.OnLinkOpenNewPane == nil {
 			logging.FromContext(wv.ctx).Debug().Msg("cef: vim hint open skipped — handler not available")
 			return
 		}
 		target := payload.URL
-		wv.runOnGTK(func() { cb.OnLinkMiddleClick(target) })
+		wv.runOnGTK(func() { cb.OnLinkOpenNewPane(target) })
 	}
 }

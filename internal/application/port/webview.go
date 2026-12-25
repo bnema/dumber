@@ -133,6 +133,10 @@ type WebViewCallbacks struct {
 	// OnLinkMiddleClick is called when a link is middle-clicked.
 	// Return true if handled (blocks default navigation).
 	OnLinkMiddleClick func(uri string) bool
+	// OnLinkOpenNewPane is called when the user asks to open a link in a new
+	// pane by another way than a middle-click (context menu, vim hint).
+	// Return true if handled.
+	OnLinkOpenNewPane func(uri string) bool
 
 	// OnEnterFullscreen is called when the WebView requests fullscreen mode.
 	// Return true to prevent fullscreen.

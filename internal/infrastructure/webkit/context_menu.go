@@ -604,10 +604,10 @@ func (d *webkitMenuDelegator) DelegateMenuAction(ctx context.Context, action por
 		if menuContext.LinkURI == "" {
 			return fmt.Errorf("open link in new tab: link URI not available")
 		}
-		if d.wv.OnLinkMiddleClick == nil {
-			return fmt.Errorf("open link in new tab: middle-click handler not available")
+		if d.wv.OnLinkOpenNewPane == nil {
+			return fmt.Errorf("open link in new tab: new pane handler not available")
 		}
-		if !d.wv.OnLinkMiddleClick(menuContext.LinkURI) {
+		if !d.wv.OnLinkOpenNewPane(menuContext.LinkURI) {
 			return fmt.Errorf("open link in new tab: action not handled")
 		}
 		return nil

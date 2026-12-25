@@ -903,18 +903,23 @@ func (pm *popupManager) openMiddleClickBrowserWindow(
 	return true
 }
 
-func (pm *popupManager) handleLinkMiddleClick(
+// handleLinkOpen opens a link in a new browsing context. background selects the
+// middle-click placement (stacked below the source, not activated) over the
+// configured one when the context is pane-hosted.
+func (pm *popupManager) handleLinkOpen(
 	ctx context.Context,
 	hooks popupCoordinatorHooks,
 	parentPaneID entity.PaneID,
 	uri string,
+	background bool,
 ) bool {
 	log := logging.FromContext(ctx)
 
 	log.Info().
 		Str("parent_pane", string(parentPaneID)).
 		Str("uri", logging.TruncateURL(uri, logURLMaxLen)).
-		Msg("middle-click/ctrl+click on link")
+		Bool("background", background).
+		Msg("open link in new browsing context")
 
 	_, sourceHost, routingEnabled := pm.browsingContextRoutingConfig(ctx, parentPaneID)
 	if !routingEnabled {
@@ -945,16 +950,17 @@ func (pm *popupManager) handleLinkMiddleClick(
 		return false
 	}
 
-	return pm.openMiddleClickPane(ctx, hooks, parentPaneID, parentWV, uri, decision)
+	return pm.openLinkPane(ctx, hooks, parentPaneID, parentWV, uri, decision, background)
 }
 
-func (pm *popupManager) openMiddleClickPane(
+func (pm *popupManager) openLinkPane(
 	ctx context.Context,
 	hooks popupCoordinatorHooks,
 	parentPaneID entity.PaneID,
 	parentWV port.WebView,
 	uri string,
 	decision dto.HostDecision,
+	background bool,
 ) bool {
 	log := logging.FromContext(ctx)
 	newWV, err := pm.createPopupWebView(ctx, parentWV.ID(), uri, true)
@@ -983,6 +989,9 @@ func (pm *popupManager) openMiddleClickPane(
 	}
 
 	behavior, placement := popupTabInsertionConfig(pm.currentPopupConfig())
+	if background {
+		behavior = entity.PopupBehaviorStacked
+	}
 
 	if pm.onInsertPopup != nil {
 		popupInput := InsertPopupInput{
@@ -993,6 +1002,7 @@ func (pm *popupManager) openMiddleClickPane(
 			Placement:    placement,
 			PopupType:    PopupTypeTab,
 			TargetURI:    uri,
+			Background:   background,
 		}
 		if err := pm.onInsertPopup(ctx, popupInput); err != nil {
 			log.Error().Err(err).Msg("failed to insert middle-click pane into workspace")
@@ -1012,7 +1022,7 @@ func (pm *popupManager) openMiddleClickPane(
 		Str("pane_id", string(paneID)).
 		Str("behavior", string(behavior)).
 		Str("uri", logging.TruncateURL(uri, logURLMaxLen)).
-		Msg("middle-click link opened in new pane")
+		Msg("link opened in new pane")
 
 	return true
 }
