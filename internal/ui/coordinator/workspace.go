@@ -2059,16 +2059,13 @@ func (c *WorkspaceCoordinator) insertPopupSplit(ctx context.Context, input conte
 			if rollbackErr := c.ClosePaneByID(ctx, input.PopupPane.ID); rollbackErr != nil {
 				log.Warn().Err(rollbackErr).Str("pane_id", string(input.PopupPane.ID)).Msg("failed to roll back popup split pane")
 			}
-			ws.ActivePaneID = previousActive
+			restoreActivePane(ctx, ws, wsView, previousActive)
 			c.notifyStateChanged()
 			return err
 		}
 		if ws.FindPane(input.PopupPane.ID) == nil {
 			// The split was undone on the way: the popup got no WebView.
-			ws.ActivePaneID = previousActive
-			if err := wsView.SetActivePaneID(previousActive); err != nil {
-				log.Warn().Err(err).Msg("failed to restore active pane in workspace view")
-			}
+			restoreActivePane(ctx, ws, wsView, previousActive)
 			c.notifyStateChanged()
 			return fmt.Errorf("popup pane %s was removed during split", input.PopupPane.ID)
 		}
@@ -2084,6 +2081,17 @@ func (c *WorkspaceCoordinator) insertPopupSplit(ctx context.Context, input conte
 		Msg("popup inserted as split pane")
 
 	return nil
+}
+
+// restoreActivePane goes back to the pane that was active before a failed split,
+// whose rollback may have activated and focused another one.
+func restoreActivePane(ctx context.Context, ws *entity.Workspace, wsView *component.WorkspaceView, paneID entity.PaneID) {
+	if err := wsView.SetActivePaneID(paneID); err != nil {
+		ws.ActivePaneID = paneID
+		logging.FromContext(ctx).Warn().Err(err).Msg("failed to restore active pane in workspace view")
+		return
+	}
+	wsView.FocusPane(paneID)
 }
 
 // activatePopup makes the popup the active pane of the view. The use cases have

@@ -10,6 +10,7 @@ import (
 
 	"bnema.dev/dumber/internal/application/port"
 	"bnema.dev/dumber/internal/application/port/mocks"
+	"bnema.dev/dumber/internal/application/usecase"
 	"bnema.dev/dumber/internal/domain/entity"
 	"bnema.dev/dumber/internal/ui/component"
 	contentcoord "bnema.dev/dumber/internal/ui/coordinator/content"
@@ -64,6 +65,51 @@ func TestWorkspaceCoordinator_PopupAfterClosingPaneAboveActive(t *testing.T) {
 	popup.ParentPaneID = "second"
 	require.NoError(t, coord.InsertPopup(ctx, popup))
 	assertStackInSync(t, ws, wsView, "popup", "second", "popup", "first")
+}
+
+func TestWorkspaceCoordinator_BackgroundPaneGoesBelowInactiveSource(t *testing.T) {
+	ctx := context.Background()
+	coord, ws := stackURLTestCoordinator(t, "")
+	_, wsView := coord.getActiveWS()
+	require.NoError(t, coord.InsertPopup(ctx, backgroundPopupInput("first")))
+	require.NoError(t, coord.NavigateStack(ctx, "down"))
+
+	require.NoError(t, coord.InsertPopup(ctx, backgroundPopupInput("second")))
+
+	assertStackInSync(t, ws, wsView, "first", "pane-1", "second", "first")
+}
+
+func TestWorkspaceCoordinator_SplitLoadsItsPageOnce(t *testing.T) {
+	const pageURL = "https://example.com/new"
+	ctx := context.Background()
+	coord, _ := stackURLTestCoordinator(t, "")
+	wv := mocks.NewMockWebView(t)
+	wv.EXPECT().ID().Return(port.WebViewID(8)).Maybe()
+	wv.EXPECT().Generation().Return(uint64(1)).Maybe()
+	wv.EXPECT().SetCallbacks(mock.Anything).Maybe()
+	wv.EXPECT().LoadURI(mock.Anything, pageURL).Return(nil).Once()
+	pool := mocks.NewMockWebViewPool(t)
+	pool.EXPECT().Acquire(mock.Anything).Return(wv, nil).Once()
+	coord.contentCoord = contentcoord.NewCoordinator(ctx, pool, nil, coord.widgetFactory, nil, nil, nil, nil)
+
+	require.NoError(t, coord.SplitWithURLWithoutOmnibox(ctx, usecase.SplitRight, pageURL))
+}
+
+func TestWorkspaceCoordinator_FailedSplitPopupKeepsOtherPaneActive(t *testing.T) {
+	ctx := context.Background()
+	coord, ws := stackURLTestCoordinator(t, "")
+	_, wsView := coord.getActiveWS()
+	otherWV := mocks.NewMockWebView(t)
+	otherWV.EXPECT().ID().Return(port.WebViewID(9)).Maybe()
+	otherWV.EXPECT().IsDestroyed().Return(false).Maybe()
+	coord.contentCoord.RegisterPopupWebView("other", otherWV)
+	require.NoError(t, coord.InsertPopup(ctx, splitPopupInput("other", "right")))
+
+	require.Error(t, coord.InsertPopup(ctx, splitPopupInput("popup", "right")))
+
+	assert.Equal(t, entity.PaneID("other"), ws.ActivePaneID)
+	assert.True(t, wsView.GetPaneView("other").IsActive())
+	assert.False(t, wsView.GetPaneView("pane-1").IsActive())
 }
 
 func TestWorkspaceCoordinator_ClosePopupReturnsToOpener(t *testing.T) {
