@@ -276,7 +276,11 @@ func TestHandlePopupCreate_RegistersPopupWebViewBeforeWorkspaceInsertion(t *test
 	popupWV.EXPECT().URI().Return("").Once()
 	popupWV.EXPECT().LoadURI(mock.Anything, "https://example.com/popup").Return(nil).Once()
 
+	c.UpdatePopupConfig(entity.BrowsingContextConfig{
+		OpenInNewPane: true, Behavior: entity.PopupBehaviorSplit, MinSplitWidth: 900,
+	})
 	c.SetOnInsertPopup(func(_ context.Context, input InsertPopupInput) error {
+		require.Equal(t, 900, input.MinSplitWidth)
 		require.Equal(t, entity.PaneID("popup-pane"), input.PopupPane.ID)
 		require.Same(t, popupWV, c.getWebViewLocked(input.PopupPane.ID))
 		return nil
@@ -427,6 +431,10 @@ func TestLinkOpenCallbacksPlacement(t *testing.T) {
 				parentPaneID := entity.PaneID("parent-pane")
 				parentWV := mocks.NewMockWebView(t)
 				parentWV.EXPECT().ID().Return(port.WebViewID(101))
+				parentWV.EXPECT().Generation().Return(uint64(1)).Maybe()
+				var callbacks *port.WebViewCallbacks
+				parentWV.EXPECT().SetCallbacks(mock.Anything).
+					Run(func(cb *port.WebViewCallbacks) { callbacks = cb }).Once()
 
 				newWV := &popupNavigationWebViewStub{MockWebView: mocks.NewMockWebView(t)}
 				newWV.EXPECT().ID().Return(port.WebViewID(301)).Maybe()
@@ -452,11 +460,13 @@ func TestLinkOpenCallbacksPlacement(t *testing.T) {
 					return nil
 				})
 
-				open, want := c.handleLinkOpenNewPane, tt.want
+				c.setupWebViewCallbacks(ctx, parentPaneID, parentWV)
+				require.NotNil(t, callbacks)
+				open, want := callbacks.OnLinkOpenNewPane, tt.want
 				if middleClick {
-					open, want = c.handleLinkMiddleClick, entity.PopupBehaviorStacked
+					open, want = callbacks.OnLinkMiddleClick, entity.PopupBehaviorStacked
 				}
-				require.True(t, open(ctx, parentPaneID, "https://example.com/link"))
+				require.True(t, open("https://example.com/link"))
 
 				require.Len(t, inputs, 1)
 				assert.Equal(t, parentPaneID, inputs[0].ParentPaneID)
