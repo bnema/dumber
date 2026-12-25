@@ -36,6 +36,29 @@ func (spm *StackedPaneManager) AddPaneToStack(
 	newPaneView *PaneView,
 	title string,
 ) error {
+	return spm.addPaneToStack(ctx, wsView, activePaneID, newPaneView, title, false)
+}
+
+// AddPaneToStackInBackground adds a pane right below sourcePaneID in its stack
+// without changing which pane is visible.
+func (spm *StackedPaneManager) AddPaneToStackInBackground(
+	ctx context.Context,
+	wsView *WorkspaceView,
+	sourcePaneID entity.PaneID,
+	newPaneView *PaneView,
+	title string,
+) error {
+	return spm.addPaneToStack(ctx, wsView, sourcePaneID, newPaneView, title, true)
+}
+
+func (*StackedPaneManager) addPaneToStack(
+	ctx context.Context,
+	wsView *WorkspaceView,
+	activePaneID entity.PaneID,
+	newPaneView *PaneView,
+	title string,
+	background bool,
+) error {
 	log := logging.FromContext(ctx)
 
 	// Get the StackedView containing the active pane
@@ -76,7 +99,16 @@ func (spm *StackedPaneManager) AddPaneToStack(
 		Int("stack_size_before", stackedView.Count()).
 		Msg("StackedPaneManager: inserting pane after active position")
 
-	stackedView.InsertPaneAfter(ctx, currentActiveIndex, string(newPaneView.PaneID()), title, "", widget)
+	paneID := string(newPaneView.PaneID())
+	if background {
+		sourceIndex := stackedView.FindPaneIndex(string(activePaneID))
+		if sourceIndex < 0 {
+			return ErrStackNotFound
+		}
+		stackedView.InsertPaneAfterInBackground(ctx, sourceIndex, paneID, title, "", widget)
+	} else {
+		stackedView.InsertPaneAfter(ctx, currentActiveIndex, paneID, title, "", widget)
+	}
 
 	// Register the new pane in the TreeRenderer's tracking
 	tr.RegisterPaneInStack(string(newPaneView.PaneID()), stackedView)
@@ -88,61 +120,6 @@ func (spm *StackedPaneManager) AddPaneToStack(
 		Msg("added pane to stack")
 
 	return nil
-}
-
-// NavigateStack moves to the next or previous pane in a stack.
-// Returns the pane ID that became active.
-func (spm *StackedPaneManager) NavigateStack(
-	ctx context.Context,
-	wsView *WorkspaceView,
-	currentPaneID entity.PaneID,
-	direction string,
-) (entity.PaneID, error) {
-	log := logging.FromContext(ctx)
-
-	tr := wsView.TreeRenderer()
-	if tr == nil {
-		return "", errors.New("tree renderer not available")
-	}
-
-	stackedView := tr.GetStackedViewForPane(string(currentPaneID))
-	if stackedView == nil {
-		return "", ErrStackNotFound
-	}
-
-	// Only navigate if there are multiple panes
-	if stackedView.Count() <= 1 {
-		log.Debug().Msg("only one pane in stack, nothing to navigate")
-		return currentPaneID, nil
-	}
-
-	var err error
-	switch direction {
-	case "up":
-		err = stackedView.NavigatePrevious(ctx)
-	case "down":
-		err = stackedView.NavigateNext(ctx)
-	default:
-		return "", errors.New("invalid direction: use 'up' or 'down'")
-	}
-	if err != nil {
-		return "", err
-	}
-
-	// Get the newly active pane's widget to find its ID
-	// We need to find which pane is now at the active index
-	activeIndex := stackedView.ActiveIndex()
-
-	// Find the pane ID at this index by looking through registered panes
-	// This is a bit indirect but works with the current architecture
-	log.Debug().
-		Str("current_pane", string(currentPaneID)).
-		Str("direction", direction).
-		Int("new_index", activeIndex).
-		Msg("navigated stack")
-
-	// Return empty - caller should update based on domain model
-	return "", nil
 }
 
 // SetStackActiveCallback sets up the callback for when a stack pane is clicked.
@@ -171,10 +148,4 @@ func (spm *StackedPaneManager) GetStackedView(wsView *WorkspaceView, paneID enti
 		return nil
 	}
 	return tr.GetStackedViewForPane(string(paneID))
-}
-
-// IsStacked returns true if the pane is in a stack with multiple panes.
-func (spm *StackedPaneManager) IsStacked(wsView *WorkspaceView, paneID entity.PaneID) bool {
-	sv := spm.GetStackedView(wsView, paneID)
-	return sv != nil && sv.Count() > 1
 }

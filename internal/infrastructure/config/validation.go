@@ -192,6 +192,13 @@ func validatePopups(config *Config) []string {
 			config.Workspace.BrowsingContexts.BlankTargetBehavior,
 		))
 	}
+
+	if config.Workspace.BrowsingContexts.MinSplitWidth < 0 {
+		validationErrors = append(validationErrors, fmt.Sprintf(
+			"workspace.browsing_contexts.min_split_width must be >= 0 (got: %d)",
+			config.Workspace.BrowsingContexts.MinSplitWidth,
+		))
+	}
 	return validationErrors
 }
 

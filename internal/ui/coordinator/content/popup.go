@@ -97,11 +97,19 @@ type InsertPopupInput struct {
 	// Placement specifies direction for split behavior (right/left/top/bottom).
 	Placement string
 
+	// MinSplitWidth is the width in pixels the split area needs for a left/right
+	// split. Narrower areas get a stacked pane instead. 0 disables the check.
+	MinSplitWidth int
+
 	// PopupType indicates if this is a tab-like or JS popup.
 	PopupType PopupType
 
 	// TargetURI is the URL to load in the popup.
 	TargetURI string
+
+	// Background inserts the pane without activating or focusing it.
+	// Only stacked behavior supports it.
+	Background bool
 }
 
 // NativePopupInput contains the data needed to host a native-required popup in
@@ -168,7 +176,7 @@ func GetBehavior(popupType PopupType, cfg *entity.BrowsingContextConfig) entity.
 		case "tabbed":
 			return entity.PopupBehaviorTabbed
 		default:
-			return entity.PopupBehaviorStacked // Default for _blank
+			return entity.PopupBehaviorSplit // Default for _blank
 		}
 	case PopupTypePopup:
 		// JS popups use the main behavior setting
@@ -265,7 +273,13 @@ func (c *Coordinator) handlePopupCreate(
 }
 
 // handleLinkMiddleClick handles middle-click / Ctrl+click on links.
-// Opens the link in a new pane using blank_target_behavior config.
+// Opens the link in a background pane stacked below the source pane.
 func (c *Coordinator) handleLinkMiddleClick(ctx context.Context, parentPaneID entity.PaneID, uri string) bool {
-	return c.ensurePopupManager().handleLinkMiddleClick(ctx, c.popupHooks(), parentPaneID, uri)
+	return c.ensurePopupManager().handleLinkOpen(ctx, c.popupHooks(), parentPaneID, uri, true)
+}
+
+// handleLinkOpenNewPane handles explicit "open link in new pane" requests.
+// Opens the link in an active new pane using blank_target_behavior config.
+func (c *Coordinator) handleLinkOpenNewPane(ctx context.Context, parentPaneID entity.PaneID, uri string) bool {
+	return c.ensurePopupManager().handleLinkOpen(ctx, c.popupHooks(), parentPaneID, uri, false)
 }

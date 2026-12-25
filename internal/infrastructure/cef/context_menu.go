@@ -278,10 +278,10 @@ func (d *cefMenuDelegator) DelegateMenuAction(ctx context.Context, action port.M
 		d.wv.mu.RLock()
 		cb := d.wv.callbacks
 		d.wv.mu.RUnlock()
-		if cb == nil || cb.OnLinkMiddleClick == nil {
-			return fmt.Errorf("open link in new tab: middle-click handler not available")
+		if cb == nil || cb.OnLinkOpenNewPane == nil {
+			return fmt.Errorf("open link in new tab: new pane handler not available")
 		}
-		cb.OnLinkMiddleClick(menuContext.LinkURI)
+		cb.OnLinkOpenNewPane(menuContext.LinkURI)
 		return nil
 	case port.MenuActionInspectElement:
 		d.wv.OpenDevTools()

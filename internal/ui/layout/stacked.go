@@ -285,6 +285,20 @@ func disconnectButtonSignal(btn ButtonWidget, signalID uint) {
 func (sv *StackedView) InsertPaneAfter(
 	ctx context.Context, afterIndex int, paneID, title, faviconIconName string, container Widget,
 ) int {
+	return sv.insertPaneAfter(ctx, afterIndex, paneID, title, faviconIconName, container, true)
+}
+
+// InsertPaneAfterInBackground inserts a pane like InsertPaneAfter but leaves the
+// currently visible pane active. In an empty stack the new pane becomes active.
+func (sv *StackedView) InsertPaneAfterInBackground(
+	ctx context.Context, afterIndex int, paneID, title, faviconIconName string, container Widget,
+) int {
+	return sv.insertPaneAfter(ctx, afterIndex, paneID, title, faviconIconName, container, false)
+}
+
+func (sv *StackedView) insertPaneAfter(
+	ctx context.Context, afterIndex int, paneID, title, faviconIconName string, container Widget, activate bool,
+) int {
 	log := logging.FromContext(ctx)
 	sv.mu.Lock()
 	defer sv.mu.Unlock()
@@ -332,8 +346,15 @@ func (sv *StackedView) InsertPaneAfter(
 	// Insert widgets at correct position in GTK box
 	sv.insertTitleBarWidgets(tb.titleBar, container, insertIndex)
 
-	// Set this pane as active
-	sv.setActiveInternal(ctx, insertIndex)
+	// The active index keeps designating the same pane unless this one takes over.
+	activeIndex := insertIndex
+	if !activate && sv.activeIndex >= 0 {
+		activeIndex = sv.activeIndex
+		if insertIndex <= activeIndex {
+			activeIndex++
+		}
+	}
+	sv.setActiveInternal(ctx, activeIndex)
 
 	log.Debug().
 		Int("insert_index", insertIndex).
@@ -642,42 +663,4 @@ func (sv *StackedView) Widget() Widget {
 // Box returns the underlying BoxWidget for direct access.
 func (sv *StackedView) Box() BoxWidget {
 	return sv.box
-}
-
-// NavigateNext moves to the next pane in the stack (wraps around).
-func (sv *StackedView) NavigateNext(ctx context.Context) error {
-	log := logging.FromContext(ctx)
-	sv.mu.Lock()
-	defer sv.mu.Unlock()
-
-	if len(sv.panes) == 0 {
-		return ErrStackEmpty
-	}
-
-	newIndex := (sv.activeIndex + 1) % len(sv.panes)
-	log.Debug().
-		Int("old_index", sv.activeIndex).
-		Int("new_index", newIndex).
-		Msg("StackedView.NavigateNext")
-	sv.setActiveInternal(ctx, newIndex)
-	return nil
-}
-
-// NavigatePrevious moves to the previous pane in the stack (wraps around).
-func (sv *StackedView) NavigatePrevious(ctx context.Context) error {
-	log := logging.FromContext(ctx)
-	sv.mu.Lock()
-	defer sv.mu.Unlock()
-
-	if len(sv.panes) == 0 {
-		return ErrStackEmpty
-	}
-
-	newIndex := (sv.activeIndex - 1 + len(sv.panes)) % len(sv.panes)
-	log.Debug().
-		Int("old_index", sv.activeIndex).
-		Int("new_index", newIndex).
-		Msg("StackedView.NavigatePrevious")
-	sv.setActiveInternal(ctx, newIndex)
-	return nil
 }

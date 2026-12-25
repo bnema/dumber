@@ -242,6 +242,12 @@ type BrowsingContextConfig struct {
 	EnableSmartDetection bool `mapstructure:"enable_smart_detection" yaml:"enable_smart_detection" toml:"enable_smart_detection" json:"enable_smart_detection"` //nolint:lll // struct tags must stay on one line
 
 	OAuthAutoClose bool `mapstructure:"oauth_auto_close" yaml:"oauth_auto_close" toml:"oauth_auto_close" json:"oauth_auto_close"`
+
+	// MinSplitWidth is the minimum width in pixels of the area being split (a pane,
+	// or the whole stack when the pane is in a stack) required to open a new browsing
+	// context as a left/right split. Below it, the context opens as a stacked pane.
+	// 0 disables the check. Top/bottom splits are unaffected.
+	MinSplitWidth int `mapstructure:"min_split_width" yaml:"min_split_width" toml:"min_split_width" json:"min_split_width"`
 }
 
 // Deprecated: PopupBehaviorConfig is a compatibility alias for BrowsingContextConfig.

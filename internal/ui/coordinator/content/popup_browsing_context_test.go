@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/rs/zerolog"
@@ -275,7 +276,11 @@ func TestHandlePopupCreate_RegistersPopupWebViewBeforeWorkspaceInsertion(t *test
 	popupWV.EXPECT().URI().Return("").Once()
 	popupWV.EXPECT().LoadURI(mock.Anything, "https://example.com/popup").Return(nil).Once()
 
+	c.UpdatePopupConfig(entity.BrowsingContextConfig{
+		OpenInNewPane: true, Behavior: entity.PopupBehaviorSplit, MinSplitWidth: 900,
+	})
 	c.SetOnInsertPopup(func(_ context.Context, input InsertPopupInput) error {
+		require.Equal(t, 900, input.MinSplitWidth)
 		require.Equal(t, entity.PaneID("popup-pane"), input.PopupPane.ID)
 		require.Same(t, popupWV, c.getWebViewLocked(input.PopupPane.ID))
 		return nil
@@ -410,41 +415,71 @@ func TestHandlePopupCreate_DeniesWhenRelatedCreateFailsUnexpectedly(t *testing.T
 	assert.Equal(t, 0, insertCalls)
 }
 
-func TestHandleLinkMiddleClick_UsesRelatedWebView(t *testing.T) {
-	ctx := context.Background()
-	parentPaneID := entity.PaneID("parent-pane")
-	parentWV := mocks.NewMockWebView(t)
-	parentWV.EXPECT().ID().Return(port.WebViewID(101)).Twice()
-
-	newWV := &popupNavigationWebViewStub{MockWebView: mocks.NewMockWebView(t)}
-	newWV.EXPECT().ID().Return(port.WebViewID(301)).Maybe()
-	newWV.EXPECT().Generation().Return(uint64(1)).Maybe()
-	newWV.EXPECT().SetCallbacks(mock.Anything).Maybe()
-	newWV.EXPECT().LoadURI(mock.Anything, "https://example.com/middle-click").Return(nil).Maybe()
-
-	factory := mocks.NewMockWebViewFactory(t)
-	factory.EXPECT().CreateRelated(mock.Anything, port.WebViewID(101)).Return(newWV, nil).Maybe()
-
-	insertCalls := 0
-	c := &Coordinator{
-		webViews: map[entity.PaneID]port.WebView{parentPaneID: parentWV},
-		popups:   newPopupManager(),
+func TestLinkOpenCallbacksPlacement(t *testing.T) {
+	tests := []struct {
+		configured string
+		want       entity.PopupBehavior
+	}{
+		{"split", entity.PopupBehaviorSplit},
+		{"stacked", entity.PopupBehaviorStacked},
+		{"tabbed", entity.PopupBehaviorTabbed},
 	}
-	c.SetPopupConfig(factory, nil, nil)
-	c.SetOnInsertPopup(func(_ context.Context, input InsertPopupInput) error {
-		insertCalls++
-		assert.Equal(t, parentPaneID, input.ParentPaneID)
-		assert.Same(t, newWV, input.WebView)
-		assert.Equal(t, entity.PopupBehaviorSplit, input.Behavior)
-		return nil
-	})
+	for _, tt := range tests {
+		for _, middleClick := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/middle=%t", tt.configured, middleClick), func(t *testing.T) {
+				ctx := context.Background()
+				parentPaneID := entity.PaneID("parent-pane")
+				parentWV := mocks.NewMockWebView(t)
+				parentWV.EXPECT().ID().Return(port.WebViewID(101))
+				parentWV.EXPECT().Generation().Return(uint64(1)).Maybe()
+				var callbacks *port.WebViewCallbacks
+				parentWV.EXPECT().SetCallbacks(mock.Anything).
+					Run(func(cb *port.WebViewCallbacks) { callbacks = cb }).Once()
 
-	handled := c.handleLinkMiddleClick(ctx, parentPaneID, "https://example.com/middle-click")
-	assert.True(t, handled)
-	assert.Equal(t, 1, insertCalls)
-	decision, hasDecision := newWV.BrowsingContextHostDecision()
-	require.True(t, hasDecision)
-	assert.Equal(t, dto.HostDecisionCreatePane, decision.Kind)
+				newWV := &popupNavigationWebViewStub{MockWebView: mocks.NewMockWebView(t)}
+				newWV.EXPECT().ID().Return(port.WebViewID(301)).Maybe()
+				newWV.EXPECT().Generation().Return(uint64(1)).Maybe()
+				newWV.EXPECT().SetCallbacks(mock.Anything).Maybe()
+				newWV.EXPECT().LoadURI(mock.Anything, "https://example.com/link").Return(nil).Once()
+
+				factory := mocks.NewMockWebViewFactory(t)
+				factory.EXPECT().CreateRelated(mock.Anything, port.WebViewID(101)).Return(newWV, nil).Once()
+
+				c := &Coordinator{
+					webViews: map[entity.PaneID]port.WebView{parentPaneID: parentWV},
+					popups:   newPopupManager(),
+				}
+				c.SetPopupConfig(factory, &entity.BrowsingContextConfig{
+					OpenInNewPane:       true,
+					BlankTargetBehavior: tt.configured,
+					MinSplitWidth:       900,
+				}, nil)
+				var inputs []InsertPopupInput
+				c.SetOnInsertPopup(func(_ context.Context, input InsertPopupInput) error {
+					inputs = append(inputs, input)
+					return nil
+				})
+
+				c.setupWebViewCallbacks(ctx, parentPaneID, parentWV)
+				require.NotNil(t, callbacks)
+				open, want := callbacks.OnLinkOpenNewPane, tt.want
+				if middleClick {
+					open, want = callbacks.OnLinkMiddleClick, entity.PopupBehaviorStacked
+				}
+				require.True(t, open("https://example.com/link"))
+
+				require.Len(t, inputs, 1)
+				assert.Equal(t, parentPaneID, inputs[0].ParentPaneID)
+				assert.Same(t, newWV, inputs[0].WebView)
+				assert.Equal(t, want, inputs[0].Behavior)
+				assert.Equal(t, middleClick, inputs[0].Background)
+				assert.Equal(t, 900, inputs[0].MinSplitWidth)
+				decision, ok := newWV.BrowsingContextHostDecision()
+				require.True(t, ok)
+				assert.Equal(t, dto.HostDecisionCreatePane, decision.Kind)
+			})
+		}
+	}
 }
 
 func TestHandlePopupCreate_OpensNativePopupForAuthIntent(t *testing.T) {

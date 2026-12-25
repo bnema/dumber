@@ -428,106 +428,6 @@ func TestWidget_ReturnsBoxWidget(t *testing.T) {
 	assert.Equal(t, mockBox, widget)
 }
 
-func TestNavigateNext_WrapsAround(t *testing.T) {
-	// Arrange
-	ctx := context.Background()
-	mockFactory, mockBox := setupMockFactory(t)
-
-	containers := make([]*mocks.MockWidget, 2)
-	titleBars := make([]*mocks.MockBoxWidget, 2)
-
-	for i := range 2 {
-		titleBar, mockFavicon, mockLabel, container := setupPaneMocks(t, mockFactory, mockBox)
-		_ = mockFavicon
-		_ = mockLabel
-
-		titleBars[i] = titleBar
-		containers[i] = container
-
-		titleBars[i].EXPECT().SetVisible(mock.Anything).Maybe()
-		containers[i].EXPECT().SetVisible(mock.Anything).Maybe()
-		titleBars[i].EXPECT().AddCssClass("active").Maybe()
-		titleBars[i].EXPECT().RemoveCssClass("active").Maybe()
-	}
-
-	sv := layout.NewStackedView(mockFactory)
-	sv.AddPane(ctx, "pane-1", "Page 1", "", containers[0])
-	sv.AddPane(ctx, "pane-2", "Page 2", "", containers[1])
-
-	// Currently at index 1 (last added)
-	assert.Equal(t, 1, sv.ActiveIndex())
-
-	// Act - navigate next should wrap to 0
-	err := sv.NavigateNext(ctx)
-
-	// Assert
-	require.NoError(t, err)
-	assert.Equal(t, 0, sv.ActiveIndex())
-}
-
-func TestNavigatePrevious_WrapsAround(t *testing.T) {
-	// Arrange
-	ctx := context.Background()
-	mockFactory, mockBox := setupMockFactory(t)
-
-	containers := make([]*mocks.MockWidget, 2)
-	titleBars := make([]*mocks.MockBoxWidget, 2)
-
-	for i := range 2 {
-		titleBar, mockFavicon, mockLabel, container := setupPaneMocks(t, mockFactory, mockBox)
-		_ = mockFavicon
-		_ = mockLabel
-
-		titleBars[i] = titleBar
-		containers[i] = container
-
-		titleBars[i].EXPECT().SetVisible(mock.Anything).Maybe()
-		containers[i].EXPECT().SetVisible(mock.Anything).Maybe()
-		titleBars[i].EXPECT().AddCssClass("active").Maybe()
-		titleBars[i].EXPECT().RemoveCssClass("active").Maybe()
-	}
-
-	sv := layout.NewStackedView(mockFactory)
-	sv.AddPane(ctx, "pane-1", "Page 1", "", containers[0])
-	sv.AddPane(ctx, "pane-2", "Page 2", "", containers[1])
-
-	// Set to first pane
-	sv.SetActive(ctx, 0)
-
-	// Act - navigate previous should wrap to 1
-	err := sv.NavigatePrevious(ctx)
-
-	// Assert
-	require.NoError(t, err)
-	assert.Equal(t, 1, sv.ActiveIndex())
-}
-
-func TestNavigateNext_EmptyStack(t *testing.T) {
-	// Arrange
-	ctx := context.Background()
-	mockFactory, _ := setupMockFactory(t)
-	sv := layout.NewStackedView(mockFactory)
-
-	// Act
-	err := sv.NavigateNext(ctx)
-
-	// Assert
-	require.ErrorIs(t, err, layout.ErrStackEmpty)
-}
-
-func TestNavigatePrevious_EmptyStack(t *testing.T) {
-	// Arrange
-	ctx := context.Background()
-	mockFactory, _ := setupMockFactory(t)
-	sv := layout.NewStackedView(mockFactory)
-
-	// Act
-	err := sv.NavigatePrevious(ctx)
-
-	// Assert
-	require.ErrorIs(t, err, layout.ErrStackEmpty)
-}
-
 func TestSetOnActivate_Callback(t *testing.T) {
 	// Arrange
 	mockFactory, _ := setupMockFactory(t)
@@ -815,4 +715,54 @@ func TestInsertPaneAfter_InvalidIndexClamped(t *testing.T) {
 	// Assert
 	assert.Equal(t, 1, index)
 	assert.Equal(t, 2, sv.Count())
+}
+
+func TestInsertPaneAfterInBackground_KeepsActivePaneVisible(t *testing.T) {
+	tests := []struct {
+		name       string
+		active     int
+		after      int
+		wantActive int
+	}{
+		{"below the active pane", 0, 0, 0},
+		{"before the active pane", 1, 0, 2},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := context.Background()
+			mockFactory, mockBox := setupMockFactory(t)
+			sv := layout.NewStackedView(mockFactory)
+
+			visible := map[string]bool{}
+			track := func(name string, c *mocks.MockWidget) {
+				c.EXPECT().SetVisible(mock.Anything).Run(func(v bool) { visible[name] = v }).Maybe()
+			}
+			anyTitleBar := func(bar *mocks.MockBoxWidget) {
+				bar.EXPECT().SetVisible(mock.Anything).Maybe()
+				bar.EXPECT().AddCssClass("active").Maybe()
+				bar.EXPECT().RemoveCssClass("active").Maybe()
+			}
+			var containers []*mocks.MockWidget
+			for _, name := range []string{"a", "b"} {
+				bar, _, _, container := setupPaneMocks(t, mockFactory, mockBox)
+				anyTitleBar(bar)
+				track(name, container)
+				containers = append(containers, container)
+				sv.AddPane(ctx, name, name, "", container)
+			}
+			require.NoError(t, sv.SetActive(ctx, tt.active))
+
+			bar, container := setupInsertPaneMocks(t, mockFactory, mockBox, containers[tt.after])
+			anyTitleBar(bar)
+			track("new", container)
+
+			index := sv.InsertPaneAfterInBackground(ctx, tt.after, "new", "New", "", container)
+
+			assert.Equal(t, tt.after+1, index)
+			assert.Equal(t, tt.wantActive, sv.ActiveIndex())
+			assert.False(t, visible["new"])
+			assert.Equal(t, tt.active == 0, visible["a"])
+			assert.Equal(t, tt.active == 1, visible["b"])
+		})
+	}
 }

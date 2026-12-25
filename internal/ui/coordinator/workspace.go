@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"strings"
 
+	"bnema.dev/dumber/internal/application/port"
 	"bnema.dev/dumber/internal/application/usecase"
 	"bnema.dev/dumber/internal/domain/entity"
 	domainurl "bnema.dev/dumber/internal/domain/url"
@@ -620,7 +621,7 @@ func (c *WorkspaceCoordinator) doIncrementalStackSplit(
 	}
 
 	// 7. Attach WebView only for the new pane
-	wv, err := c.contentCoord.EnsureWebView(ctx, output.NewPaneNode.Pane.ID)
+	wv, err := c.ensureNewPaneWebView(ctx, output.NewPaneNode.Pane)
 	if err != nil {
 		log.Warn().Err(err).Str("pane_id", string(output.NewPaneNode.Pane.ID)).Msg("failed to ensure webview for new pane")
 		if rollbackErr := c.ClosePaneByID(ctx, output.NewPaneNode.Pane.ID); rollbackErr != nil {
@@ -631,14 +632,6 @@ func (c *WorkspaceCoordinator) doIncrementalStackSplit(
 		}
 		c.notifyStateChanged()
 		return err
-	}
-
-	// Load the default URL for new pane
-	newPaneEntity := output.NewPaneNode.Pane
-	if newPaneEntity.URI != "" {
-		if err := wv.LoadURI(ctx, newPaneEntity.URI); err != nil {
-			log.Warn().Err(err).Str("uri", newPaneEntity.URI).Msg("failed to load URI for new pane")
-		}
 	}
 
 	widget := c.contentCoord.WrapWidget(ctx, wv)
@@ -767,7 +760,7 @@ func (c *WorkspaceCoordinator) doIncrementalSplit(
 	tr.RegisterPaneInStack(string(output.NewPaneNode.Pane.ID), newStackedView)
 
 	// 9. Attach WebView only for the new pane
-	wv, err := c.contentCoord.EnsureWebView(ctx, output.NewPaneNode.Pane.ID)
+	wv, err := c.ensureNewPaneWebView(ctx, output.NewPaneNode.Pane)
 	if err != nil {
 		log.Warn().Err(err).Str("pane_id", string(output.NewPaneNode.Pane.ID)).Msg("failed to ensure webview for new pane")
 		if rollbackErr := c.ClosePaneByID(ctx, output.NewPaneNode.Pane.ID); rollbackErr != nil {
@@ -776,14 +769,6 @@ func (c *WorkspaceCoordinator) doIncrementalSplit(
 		ws.ActivePaneID = oldActivePaneID
 		c.notifyStateChanged()
 		return err
-	}
-
-	// Load the default URL for new pane
-	newPaneEntity := output.NewPaneNode.Pane
-	if newPaneEntity.URI != "" {
-		if err := wv.LoadURI(ctx, newPaneEntity.URI); err != nil {
-			log.Warn().Err(err).Str("uri", newPaneEntity.URI).Msg("failed to load URI for new pane")
-		}
 	}
 
 	widget := c.contentCoord.WrapWidget(ctx, wv)
@@ -795,6 +780,23 @@ func (c *WorkspaceCoordinator) doIncrementalSplit(
 
 	log.Debug().Msg("incremental split completed successfully")
 	return nil
+}
+
+// ensureNewPaneWebView returns the WebView of a pane that was just created and
+// starts loading its page. A popup already has a WebView, which the popup
+// manager navigates: loading it here too would send the request twice.
+func (c *WorkspaceCoordinator) ensureNewPaneWebView(ctx context.Context, pane *entity.Pane) (port.WebView, error) {
+	existing := c.contentCoord.GetWebView(pane.ID)
+	wv, err := c.contentCoord.EnsureWebView(ctx, pane.ID)
+	if err != nil {
+		return nil, err
+	}
+	if wv != existing && pane.URI != "" {
+		if err := wv.LoadURI(ctx, pane.URI); err != nil {
+			logging.FromContext(ctx).Warn().Err(err).Str("uri", pane.URI).Msg("failed to load URI for new pane")
+		}
+	}
+	return wv, nil
 }
 
 func splitOrientation(direction usecase.SplitDirection) (layout.Orientation, bool, bool) {
@@ -1335,6 +1337,16 @@ func (c *WorkspaceCoordinator) doIncrementalStackClose(
 		return fmt.Errorf("pane %s not found in stacked view", closingPaneID)
 	}
 
+	// Show the pane chosen by the use case first, so that no other one is
+	// displayed, and loaded, in between.
+	if active := stackNode.ActiveStackIndex; active >= 0 && active < len(stackNode.Children) {
+		if pane := stackNode.Children[active].Pane; pane != nil && pane.ID != closingPaneID {
+			if err := stackedView.SetActive(ctx, stackedView.FindPaneIndex(string(pane.ID))); err != nil {
+				return fmt.Errorf("failed to show the remaining pane: %w", err)
+			}
+		}
+	}
+
 	// Remove the pane from the StackedView widget
 	if err := stackedView.RemovePane(ctx, closingIndex); err != nil {
 		return fmt.Errorf("failed to remove pane from stacked view: %w", err)
@@ -1743,12 +1755,12 @@ func (c *WorkspaceCoordinator) updateFirstStackTitle(
 func (c *WorkspaceCoordinator) NavigateStack(ctx context.Context, direction string) error {
 	log := logging.FromContext(ctx)
 
-	if c.stackedPaneMgr == nil {
+	if c.panesUC == nil {
 		return nil
 	}
 
 	ws, wsView := c.getActiveWS()
-	if ws == nil || wsView == nil {
+	if ws == nil || wsView == nil || wsView.TreeRenderer() == nil {
 		return nil
 	}
 
@@ -1760,17 +1772,21 @@ func (c *WorkspaceCoordinator) NavigateStack(ctx context.Context, direction stri
 	currentPaneID := activePane.Pane.ID
 
 	// Check if we're actually in a multi-pane stack
-	if !c.stackedPaneMgr.IsStacked(wsView, currentPaneID) {
+	stackNode := activePane.Parent
+	stackedView := wsView.TreeRenderer().GetStackedViewForPane(string(currentPaneID))
+	if stackNode == nil || !stackNode.IsStacked || len(stackNode.Children) <= 1 || stackedView == nil {
 		log.Debug().Msg("current pane is not in a multi-pane stack")
 		return nil
 	}
 
-	// Navigate within the stack
-	_, err := c.stackedPaneMgr.NavigateStack(ctx, wsView, currentPaneID, direction)
+	// Navigate within the stack, then bring the view and the active pane along
+	target, err := c.panesUC.NavigateStack(ctx, stackNode, usecase.NavigateDirection(direction))
 	if err != nil {
 		log.Warn().Err(err).Str("direction", direction).Msg("failed to navigate stack")
 		return err
 	}
+	c.onTitleBarClick(ctx, stackNode, stackedView, stackNode.ActiveStackIndex)
+	wsView.FocusPane(target.ID)
 
 	log.Debug().
 		Str("direction", direction).
@@ -1989,7 +2005,8 @@ func (c *WorkspaceCoordinator) InsertPopup(ctx context.Context, input content.In
 	}
 }
 
-// insertPopupSplit inserts a popup as a split pane adjacent to the parent.
+// insertPopupSplit inserts a popup as a split pane adjacent to the parent, or as
+// a stacked pane when the parent area is too narrow to be split.
 func (c *WorkspaceCoordinator) insertPopupSplit(ctx context.Context, input content.InsertPopupInput) error {
 	log := logging.FromContext(ctx)
 
@@ -2005,6 +2022,14 @@ func (c *WorkspaceCoordinator) insertPopupSplit(ctx context.Context, input conte
 	}
 
 	direction := resolvePopupSplitDirection(input.Placement)
+
+	if width := splitAreaWidth(wsView, input.ParentPaneID); !usecase.SplitFits(direction, width, input.MinSplitWidth) {
+		log.Debug().
+			Int("width", width).
+			Int("min_width", input.MinSplitWidth).
+			Msg("area too narrow to split, stacking popup")
+		return c.insertPopupStacked(ctx, input)
+	}
 
 	// Check if parent is in a stack - if so, split around the stack
 	isStackSplit := (direction == usecase.SplitLeft || direction == usecase.SplitRight) &&
@@ -2025,6 +2050,7 @@ func (c *WorkspaceCoordinator) insertPopupSplit(ctx context.Context, input conte
 	}
 
 	// Set popup as active
+	previousActive := ws.ActivePaneID
 	ws.ActivePaneID = input.PopupPane.ID
 
 	// Update UI
@@ -2033,11 +2059,18 @@ func (c *WorkspaceCoordinator) insertPopupSplit(ctx context.Context, input conte
 			if rollbackErr := c.ClosePaneByID(ctx, input.PopupPane.ID); rollbackErr != nil {
 				log.Warn().Err(rollbackErr).Str("pane_id", string(input.PopupPane.ID)).Msg("failed to roll back popup split pane")
 			}
-			ws.ActivePaneID = input.ParentPaneID
+			restoreActivePane(ctx, ws, wsView, previousActive)
 			c.notifyStateChanged()
 			return err
 		}
+		if ws.FindPane(input.PopupPane.ID) == nil {
+			// The split was undone on the way: the popup got no WebView.
+			restoreActivePane(ctx, ws, wsView, previousActive)
+			c.notifyStateChanged()
+			return fmt.Errorf("popup pane %s was removed during split", input.PopupPane.ID)
+		}
 		c.attachPopupWebView(ctx, wsView, input)
+		activatePopup(ctx, ws, wsView, previousActive, input.PopupPane.ID)
 	}
 
 	c.notifyStateChanged()
@@ -2048,6 +2081,49 @@ func (c *WorkspaceCoordinator) insertPopupSplit(ctx context.Context, input conte
 		Msg("popup inserted as split pane")
 
 	return nil
+}
+
+// restoreActivePane goes back to the pane that was active before a failed split,
+// whose rollback may have activated and focused another one.
+func restoreActivePane(ctx context.Context, ws *entity.Workspace, wsView *component.WorkspaceView, paneID entity.PaneID) {
+	if err := wsView.SetActivePaneID(paneID); err != nil {
+		ws.ActivePaneID = paneID
+		logging.FromContext(ctx).Warn().Err(err).Msg("failed to restore active pane in workspace view")
+		return
+	}
+	wsView.FocusPane(paneID)
+}
+
+// activatePopup makes the popup the active pane of the view. The use cases have
+// already activated it in the workspace, where the view reads the pane to leave:
+// put that one back so that the view notices the change.
+func activatePopup(
+	ctx context.Context, ws *entity.Workspace, wsView *component.WorkspaceView, previousActive, popupID entity.PaneID,
+) {
+	ws.ActivePaneID = previousActive
+	if err := wsView.SetActivePaneID(popupID); err != nil {
+		ws.ActivePaneID = popupID
+		logging.FromContext(ctx).Warn().Err(err).Msg("failed to set active pane in workspace view")
+	}
+}
+
+// splitAreaWidth returns the width of the area a split next to paneID would
+// divide: its whole stack when stacked, else the pane. It is 0 when unknown.
+func splitAreaWidth(wsView *component.WorkspaceView, paneID entity.PaneID) int {
+	if wsView == nil {
+		return 0
+	}
+	if tr := wsView.TreeRenderer(); tr != nil {
+		if stackedView := tr.GetStackedViewForPane(string(paneID)); stackedView != nil {
+			width, _ := widgetAllocation(stackedView.Widget())
+			return width
+		}
+	}
+	if paneView := wsView.GetPaneView(paneID); paneView != nil {
+		width, _ := paneView.GetContentDimensions()
+		return width
+	}
+	return 0
 }
 
 func resolvePopupSplitDirection(placement string) usecase.SplitDirection {
@@ -2110,8 +2186,8 @@ func (c *WorkspaceCoordinator) attachPopupWebView(
 	}
 }
 
-// insertPopupStacked inserts a popup as a stacked pane on top of the parent.
-// Uses CreateStack and AddToStack use cases for proper domain model management.
+// insertPopupStacked inserts a popup as a stacked pane on top of the parent, or
+// below it without activating it when input.Background is set.
 func (c *WorkspaceCoordinator) insertPopupStacked(ctx context.Context, input content.InsertPopupInput) error {
 	log := logging.FromContext(ctx)
 
@@ -2125,14 +2201,10 @@ func (c *WorkspaceCoordinator) insertPopupStacked(ctx context.Context, input con
 		return fmt.Errorf("parent pane not found: %s", input.ParentPaneID)
 	}
 
-	// Resolve or create stack node (track conversion for potential rollback)
-	stackNode, conversionInfo := c.resolveOrCreateStackNode(ctx, parentNode, input.ParentPaneID)
-
-	// Add popup pane to stack using use case
-	if _, err := c.panesUC.AddToStack(ctx, ws, stackNode, input.PopupPane, ""); err != nil {
-		// Rollback stack conversion if we created a new stack
-		conversionInfo.revert()
-		return fmt.Errorf("failed to add popup to stack: %w", err)
+	previousActive := ws.ActivePaneID
+	stackNode, revert, err := c.addPopupToStack(ctx, ws, parentNode, input)
+	if err != nil {
+		return err
 	}
 
 	if wsView == nil {
@@ -2144,16 +2216,13 @@ func (c *WorkspaceCoordinator) insertPopupStacked(ctx context.Context, input con
 		// UI update failed - rollback domain changes to maintain consistency
 		log.Warn().Err(err).Msg("rolling back domain changes due to UI failure")
 
-		// Remove popup pane from stack
-		if removeErr := c.panesUC.RemoveFromStack(ctx, stackNode, input.PopupPane.ID); removeErr != nil {
-			log.Error().Err(removeErr).Msg("failed to rollback popup pane addition")
-		}
-
-		// Revert stack conversion if we created a new stack
-		conversionInfo.revert()
+		revert()
 		c.notifyStateChanged()
 
 		return err
+	}
+	if !input.Background {
+		activatePopup(ctx, ws, wsView, previousActive, input.PopupPane.ID)
 	}
 
 	c.notifyStateChanged()
@@ -2164,6 +2233,65 @@ func (c *WorkspaceCoordinator) insertPopupStacked(ctx context.Context, input con
 		Msg("popup inserted as stacked pane")
 
 	return nil
+}
+
+// addPopupToStack puts the popup pane in the parent's stack in the domain tree.
+// It returns that stack and a function undoing the insertion.
+func (c *WorkspaceCoordinator) addPopupToStack(
+	ctx context.Context,
+	ws *entity.Workspace,
+	parentNode *entity.PaneNode,
+	input content.InsertPopupInput,
+) (*entity.PaneNode, func(), error) {
+	log := logging.FromContext(ctx)
+
+	if input.Background {
+		// A CEF page only starts loading once shown: name it by its address until then.
+		if input.PopupPane.Title == "" {
+			input.PopupPane.Title = input.TargetURI
+		}
+		out, err := c.panesUC.AddToStackInBackground(
+			ctx, ws, parentNode, input.PopupPane, c.stackSourceTitle(parentNode.Pane))
+		if err != nil {
+			return nil, nil, fmt.Errorf("failed to add popup to stack: %w", err)
+		}
+		return out.StackNode, out.Revert, nil
+	}
+
+	// Resolve or create stack node (track conversion for potential rollback)
+	stackNode, conversionInfo := c.resolveOrCreateStackNode(ctx, parentNode)
+
+	previousActive, previousIndex := ws.ActivePaneID, stackNode.ActiveStackIndex
+
+	// Add popup pane to stack using use case
+	if _, err := c.panesUC.AddToStack(ctx, ws, stackNode, input.PopupPane, ""); err != nil {
+		// Rollback stack conversion if we created a new stack
+		conversionInfo.revert()
+		return nil, nil, fmt.Errorf("failed to add popup to stack: %w", err)
+	}
+
+	return stackNode, func() {
+		// Remove popup pane from stack
+		if err := c.panesUC.RemoveFromStack(ctx, stackNode, input.PopupPane.ID); err != nil {
+			log.Error().Err(err).Msg("failed to rollback popup pane addition")
+		}
+		// AddToStack activated the popup pane
+		ws.ActivePaneID = previousActive
+		stackNode.ActiveStackIndex = previousIndex
+		// Revert stack conversion if we created a new stack
+		conversionInfo.revert()
+	}, nil
+}
+
+// stackSourceTitle returns the title of a pane's title bar once it is stacked.
+func (c *WorkspaceCoordinator) stackSourceTitle(pane *entity.Pane) string {
+	if title := c.contentCoord.GetTitle(pane.ID); title != "" {
+		return title
+	}
+	if pane.Title != "" {
+		return pane.Title
+	}
+	return defaultPaneTitle
 }
 
 // stackConversionInfo holds state needed to revert a leaf-to-stack conversion.
@@ -2193,7 +2321,6 @@ func (info *stackConversionInfo) revert() {
 func (c *WorkspaceCoordinator) resolveOrCreateStackNode(
 	ctx context.Context,
 	parentNode *entity.PaneNode,
-	parentPaneID entity.PaneID,
 ) (*entity.PaneNode, stackConversionInfo) {
 	log := logging.FromContext(ctx)
 
@@ -2217,14 +2344,7 @@ func (c *WorkspaceCoordinator) resolveOrCreateStackNode(
 	// We can't use CreateStack use case since it creates a new pane,
 	// but we already have the popup pane to insert.
 	originalPane := parentNode.Pane
-	originalTitle := c.contentCoord.GetTitle(parentPaneID)
-	if originalTitle == "" {
-		originalTitle = originalPane.Title
-	}
-	if originalTitle == "" {
-		originalTitle = defaultPaneTitle
-	}
-	originalPane.Title = originalTitle
+	originalPane.Title = c.stackSourceTitle(originalPane)
 
 	// Create child node for the original pane
 	originalPaneChild := &entity.PaneNode{
@@ -2265,7 +2385,11 @@ func (c *WorkspaceCoordinator) attachPopupPaneView(
 	setupPaneViewHover(ctx, newPaneView, wsView)
 	wsView.RegisterPaneView(input.PopupPane.ID, newPaneView)
 
-	if err := c.stackedPaneMgr.AddPaneToStack(ctx, wsView, input.ParentPaneID, newPaneView, input.PopupPane.Title); err != nil {
+	addPane := c.stackedPaneMgr.AddPaneToStack
+	if input.Background {
+		addPane = c.stackedPaneMgr.AddPaneToStackInBackground
+	}
+	if err := addPane(ctx, wsView, input.ParentPaneID, newPaneView, input.PopupPane.Title); err != nil {
 		wsView.UnregisterPaneView(input.PopupPane.ID)
 		log.Error().Err(err).Msg("failed to add popup pane to stack")
 		return err
@@ -2280,10 +2404,6 @@ func (c *WorkspaceCoordinator) attachPopupPaneView(
 		}
 	}
 
-	if err := wsView.SetActivePaneID(input.PopupPane.ID); err != nil {
-		log.Warn().Err(err).Msg("failed to set active pane in workspace view")
-	}
-
 	tr := wsView.TreeRenderer()
 	if tr != nil {
 		stackedView := tr.GetStackedViewForPane(string(input.ParentPaneID))
@@ -2295,9 +2415,25 @@ func (c *WorkspaceCoordinator) attachPopupPaneView(
 			stackedView.SetOnClosePane(func(paneID string) {
 				c.onStackedPaneClose(ctx, entity.PaneID(paneID))
 			})
+			if input.Background {
+				c.applyCachedStackFavicon(stackedView, input.PopupPane.ID, input.TargetURI)
+			}
 		}
 	}
 	return nil
+}
+
+// applyCachedStackFavicon gives a title bar the favicon already known for uri,
+// without waiting for the page to load.
+func (c *WorkspaceCoordinator) applyCachedStackFavicon(sv *layout.StackedView, paneID entity.PaneID, uri string) {
+	fa := c.contentCoord.FaviconAdapter()
+	if fa == nil {
+		return
+	}
+	if texture := fa.GetTextureByURL(uri); texture != nil {
+		// The pane was just inserted, so only an index race could fail here.
+		_ = sv.UpdateFaviconTexture(sv.FindPaneIndex(string(paneID)), texture)
+	}
 }
 
 // insertPopupTabbed creates a new tab for the popup.

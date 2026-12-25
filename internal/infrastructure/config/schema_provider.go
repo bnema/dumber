@@ -664,6 +664,14 @@ func (*SchemaProvider) getWorkspaceKeys(defaults *Config) []entity.ConfigKeyInfo
 			Section:     SectionWorkspace,
 		},
 		{
+			Key:         "workspace.browsing_contexts.min_split_width",
+			Type:        "int",
+			Default:     fmt.Sprintf("%d", defaults.Workspace.BrowsingContexts.MinSplitWidth),
+			Description: "Minimum width in pixels of the split area for a left/right split, else stacked (0 always splits)",
+			Range:       ">=0",
+			Section:     SectionWorkspace,
+		},
+		{
 			Key:         "workspace.browsing_contexts.open_in_new_pane",
 			Type:        "bool",
 			Default:     fmt.Sprintf("%t", defaults.Workspace.BrowsingContexts.OpenInNewPane),
