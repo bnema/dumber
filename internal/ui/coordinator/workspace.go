@@ -2063,6 +2063,15 @@ func (c *WorkspaceCoordinator) insertPopupSplit(ctx context.Context, input conte
 			c.notifyStateChanged()
 			return err
 		}
+		if ws.FindPane(input.PopupPane.ID) == nil {
+			// The split was undone on the way: the popup got no WebView.
+			ws.ActivePaneID = previousActive
+			if err := wsView.SetActivePaneID(previousActive); err != nil {
+				log.Warn().Err(err).Msg("failed to restore active pane in workspace view")
+			}
+			c.notifyStateChanged()
+			return fmt.Errorf("popup pane %s was removed during split", input.PopupPane.ID)
+		}
 		c.attachPopupWebView(ctx, wsView, input)
 		activatePopup(ctx, ws, wsView, previousActive, input.PopupPane.ID)
 	}

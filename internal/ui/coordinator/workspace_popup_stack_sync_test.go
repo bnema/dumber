@@ -96,6 +96,19 @@ func TestWorkspaceCoordinator_ForegroundPopupRollbackRestoresStack(t *testing.T)
 	assert.Len(t, ws.Root.Children, 2)
 }
 
+func TestWorkspaceCoordinator_SplitPopupWithoutWebViewKeepsSourceActive(t *testing.T) {
+	coord, ws := stackURLTestCoordinator(t, "")
+	_, wsView := coord.getActiveWS()
+
+	// No WebView is registered for the popup and there is no pool to get one from.
+	require.Error(t, coord.InsertPopup(context.Background(), splitPopupInput("popup", "right")))
+
+	assert.Equal(t, 1, ws.PaneCount())
+	assert.NotNil(t, ws.ActivePane())
+	assert.Equal(t, entity.PaneID("pane-1"), ws.ActivePaneID)
+	assert.True(t, wsView.GetPaneView("pane-1").IsActive())
+}
+
 func TestWorkspaceCoordinator_SplitPopupIsNotLoadedTwice(t *testing.T) {
 	coord, _ := stackURLTestCoordinator(t, "")
 	_, wsView := coord.getActiveWS()
