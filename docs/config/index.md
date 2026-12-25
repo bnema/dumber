@@ -648,7 +648,8 @@ desc = "Open floating pane on GitHub"
 | `workspace.browsing_contexts.placement` | string | `"right"` | `right`, `left`, `top`, `bottom` | Split direction when behavior is `split` |
 | `workspace.browsing_contexts.open_in_new_pane` | bool | `true` | - | Allow new browsing contexts to open in the workspace |
 | `workspace.browsing_contexts.follow_pane_context` | bool | `true` | - | Keep new browsing contexts aligned with the parent pane context |
-| `workspace.browsing_contexts.blank_target_behavior` | string | `"stacked"` | `split`, `stacked`, `tabbed` | Placement mode for `_blank` / new-page link contexts |
+| `workspace.browsing_contexts.blank_target_behavior` | string | `"split"` | `split`, `stacked`, `tabbed` | Placement mode for `_blank` / new-page link contexts |
+| `workspace.browsing_contexts.min_split_width` | int | `1200` | >= 0 | Minimum width (px) of the area being split (a pane, or the whole stack for a stacked pane) for a left/right split; narrower areas open a stacked pane. `0` always splits. Top/bottom splits are unaffected |
 | `workspace.browsing_contexts.enable_smart_detection` | bool | `true` | - | Use window properties to refine browsing-context classification |
 | `workspace.browsing_contexts.oauth_auto_close` | bool | `true` | - | Auto-close OAuth browsing contexts after success |
 

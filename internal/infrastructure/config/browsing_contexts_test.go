@@ -119,7 +119,8 @@ func TestSetWorkspaceDefaults_ExposesBrowsingContextsNotPopups(t *testing.T) {
 	// browsing_contexts defaults should be registered.
 	assert.Equal(t, "split", mgr.viper.GetString("workspace.browsing_contexts.behavior"))
 	assert.Equal(t, "right", mgr.viper.GetString("workspace.browsing_contexts.placement"))
-	assert.Equal(t, "stacked", mgr.viper.GetString("workspace.browsing_contexts.blank_target_behavior"))
+	assert.Equal(t, "split", mgr.viper.GetString("workspace.browsing_contexts.blank_target_behavior"))
+	assert.Equal(t, 1200, mgr.viper.GetInt("workspace.browsing_contexts.min_split_width"))
 	assert.True(t, mgr.viper.GetBool("workspace.browsing_contexts.open_in_new_pane"))
 	assert.True(t, mgr.viper.GetBool("workspace.browsing_contexts.follow_pane_context"))
 	assert.True(t, mgr.viper.GetBool("workspace.browsing_contexts.enable_smart_detection"))
@@ -177,6 +178,13 @@ func TestValidatePopups_ErrorMessagesUseBrowsingContexts(t *testing.T) {
 				cfg.Workspace.BrowsingContexts.BlankTargetBehavior = "popup"
 			},
 			wantText: "workspace.browsing_contexts.blank_target_behavior",
+		},
+		{
+			name: "negative min_split_width",
+			mutate: func(cfg *Config) {
+				cfg.Workspace.BrowsingContexts.MinSplitWidth = -1
+			},
+			wantText: "workspace.browsing_contexts.min_split_width",
 		},
 	}
 
@@ -421,6 +429,30 @@ behavior = "tabbed"
 	assert.Equal(t, "left", m.config.Workspace.BrowsingContexts.Placement)
 	assert.False(t, m.config.Workspace.BrowsingContexts.OAuthAutoClose)
 	assert.Equal(t, m.config.Workspace.BrowsingContexts, m.config.Workspace.Popups)
+}
+
+func TestReload_MinSplitWidth(t *testing.T) {
+	for name, tc := range map[string]struct {
+		content string
+		want    int
+	}{
+		"default":  {content: "", want: 1200},
+		"custom":   {content: "[workspace.browsing_contexts]\nmin_split_width = 900\n", want: 900},
+		"disabled": {content: "[workspace.browsing_contexts]\nmin_split_width = 0\n", want: 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			configFile := filepath.Join(t.TempDir(), "config.toml")
+			require.NoError(t, os.WriteFile(configFile, []byte(tc.content), 0o644))
+
+			m := &Manager{viper: viper.New()}
+			m.viper.SetConfigType("toml")
+			m.viper.SetConfigFile(configFile)
+			m.setDefaults()
+
+			require.NoError(t, m.reload())
+			assert.Equal(t, tc.want, m.config.Workspace.BrowsingContexts.MinSplitWidth)
+		})
+	}
 }
 
 func TestSave_WhenWatching_SyncsPopupsAliasBeforeSkipReload(t *testing.T) {
